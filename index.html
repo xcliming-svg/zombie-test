@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Zombie Background</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; }
+    /* Camera/backing: 640 × 360 logical, 1920 × 1080 rendered, always.
+       Only the COMPLETE 16:9 frame is fitted to the monitor via CSS. */
+    body { display: grid; place-items: center; background: #151619; }
+    #game-stage {
+      position: relative;
+      width: min(100vw, 177.7777778vh);
+      aspect-ratio: 16 / 9;
+      overflow: hidden;
+    }
+    #game-view { position: absolute; inset: 0;
+    }
+    #game, #objects {
+      display: block;
+      width: 100%;
+      height: 100%;
+      image-rendering: crisp-edges;
+      image-rendering: pixelated;
+    }
+    #objects {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+    @font-face {
+      font-family: "Fusion Pixel 12";
+      src: url("./docs/fusion-pixel-font/ko.woff2") format("woff2");
+      font-display: swap;
+    }
+    #game-hud {
+      position:absolute; top:0; left:0; width:640px; height:360px;
+      transform-origin:top left; pointer-events:none; z-index:1;
+      font: 12px/1.25 "Fusion Pixel 12", "Malgun Gothic", monospace;
+      color:var(--hud-text,#f4eee5); font-variant-numeric:tabular-nums;
+      --hud-bg:#25272a; --hud-edge:#666365;
+      --hp-track:#550208; --hp-fill:#b60004; --hp-hurt:#d00001; --hp-top:#454448; --hp-bottom:#37363b;
+      --hud-muted:#b6b2ab; --hud-done:#a4b282;
+    }
+    /* Keep the completion pulse readable even when the final corpse
+       brings up the result immediately. The game-over state itself is unchanged. */
+    #game-hud[data-final-celebration="true"] { z-index:3; }
+    #mission-panel, #hud-kick {
+      position:absolute; background:var(--hud-bg); border:1px solid var(--hud-edge);
+      box-shadow:1px 1px 0 #19191b;
+    }
+    /* Fixed width, native disclosure: only objective rows are hidden when
+       collapsed. The clock stays in the summary at all times. */
+    #mission-panel {
+      left:16px; top:16px; width:128px; padding:2px 5px 3px;
+      background:rgba(37,39,42,.68);
+      background:color-mix(in srgb,var(--hud-bg) 68%,transparent);
+      border-color:rgba(102,99,101,.48);
+      border-color:color-mix(in srgb,var(--hud-edge) 48%,transparent);
+      font-size:7px; line-height:10px; box-shadow:none;
+      text-shadow:0 1px var(--hud-bg);
+    }
+    #mission-header {
+      display:flex; align-items:center; gap:5px; position:relative;
+      list-style:none; cursor:pointer; pointer-events:auto;
+      font-size:inherit; line-height:inherit; color:var(--hud-muted);
+    }
+    #mission-header::-webkit-details-marker { display:none; }
+    #mission-header:focus-visible { outline:1px solid var(--hud-muted); outline-offset:1px; }
+    #mission-chevron {
+      flex:none; width:5px; height:5px; margin-right:1px;
+      border-right:1px solid currentColor; border-bottom:1px solid currentColor;
+      transform:rotate(45deg);
+    }
+    #mission-panel[open] #mission-chevron { transform:rotate(225deg); }
+    .mission-row {
+      display:flex; align-items:flex-start; gap:4px; white-space:nowrap; margin-top:1px;
+      font-size:inherit; line-height:inherit; color:var(--hud-text);
+    }
+    .mission-row[hidden] { display:none; }
+    .mission-check {
+      width:7px; height:7px; margin-top:1px; border:1px solid var(--hud-muted);
+      flex:none; position:relative;
+    }
+    .mission-check::after {
+      content:""; position:absolute; left:1px; top:0; width:2px; height:4px;
+      border:solid currentColor; border-width:0 1px 1px 0;
+      transform:rotate(45deg); opacity:0;
+    }
+    .mission-row[data-done="true"] { color:var(--hud-muted); }
+    .mission-row[data-done="true"] .mission-check::after { opacity:1; }
+    .mission-row[data-celebrating="true"] { color:var(--hud-text); }
+    .mission-row[data-celebrating="true"] .mission-check { border-color:var(--hud-text); }
+    .mission-row[data-celebrating="true"] .mission-check::after { opacity:0; }
+    .mission-caption { min-width:0; white-space:normal; overflow-wrap:anywhere; transform-origin:left center; }
+    #mission-count { flex:none; margin-left:auto; padding-left:4px; color:inherit; transform-origin:right center; }
+    .mission-row[data-celebrating="true"] .mission-caption,
+    .mission-row[data-celebrating="true"] #mission-count {
+      animation:mission-complete 650ms ease-out both;
+    }
+    @keyframes mission-complete {
+      0%, 100% { transform:scale(1); text-shadow:0 1px var(--hud-bg); }
+      24% { transform:scale(1.08); text-shadow:0 0 3px var(--hud-text),0 1px var(--hud-bg); }
+      52% { transform:scale(1.03); text-shadow:0 1px var(--hud-bg); }
+      70% { transform:scale(1.03); text-shadow:0 0 2px var(--hud-text),0 1px var(--hud-bg); }
+    }
+    @media (prefers-reduced-motion:reduce) {
+      .mission-row[data-celebrating="true"] .mission-caption,
+      .mission-row[data-celebrating="true"] #mission-count {
+        animation:none; text-shadow:0 0 2px var(--hud-text),0 1px var(--hud-bg);
+      }
+    }
+    #hud-time { margin-left:auto; font-size:inherit; color:var(--hud-muted); font-variant-numeric:tabular-nums; white-space:nowrap; }
+    /* Original full-width 8px bottom health strip, with no tick divisions.
+       The HUD overlay is independent of the camera shake. */
+    #hud-health { position:absolute; left:0; right:0; bottom:0; height:8px; }
+    #hud-health-track {
+      position:absolute; inset:0; border-top:1px solid var(--hp-top);
+      border-bottom:1px solid var(--hp-bottom); background:var(--hp-track);
+    }
+    #hud-health-fill { height:100%; width:100%; background:var(--hp-fill); }
+    #hud-health[data-hurt="true"] #hud-health-fill { background:var(--hp-hurt); }
+    #hud-kick { bottom:34px; left:50%; transform:translateX(-50%); padding:3px 7px; }
+    #hud-kick[hidden] { display:none; }
+    #controls {
+      position:absolute; top:8px; right:8px; z-index:1;
+      display:flex; gap:3px; transform-origin:top right;
+    }
+    #controls select {
+      color:#dedbd4; background:#25272a; border:1px solid #666365;
+      border-radius:0; padding:2px 3px;
+      font:10px "Fusion Pixel 12", "Malgun Gothic", monospace;
+      max-width:130px;
+    }
+    #stage-select { max-width:none; }
+    #game-over[hidden] { display: none; }
+    #game-over {
+      position: absolute; inset: 0; display: grid; place-items: center;
+      background: rgba(13, 13, 16, .72); color: #f4eeee;
+      z-index: 2; text-align: center; font: 600 16px sans-serif;
+    }
+    #game-over h1 { font-size: clamp(24px, 4vw, 48px); margin: 0 0 12px; }
+    #game-over p { margin: 0 0 20px; }
+    #game-over[data-result="clear"] h1 { color:var(--hud-done,#a4b282); }
+    #restart-game { padding: 10px 22px; color: white; background:var(--hp-fill,#b60004); border:1px solid var(--hp-hurt,#d00001);
+      border-radius: 4px; cursor: pointer; font: inherit; }
+    #game-over[data-result="clear"] #restart-game { background:var(--hud-bg,#25272a); border-color:var(--hud-done,#a4b282); }
+  </style>
+</head>
+<body>
+  <div id="game-stage">
+    <div id="game-view">
+    <canvas id="game" width="640" height="360" aria-label="게임 배경"></canvas>
+    <canvas id="objects" width="1920" height="1080" aria-hidden="true"></canvas>
+    </div>
+    <div id="game-hud" aria-label="게임 상태">
+      <details id="mission-panel" aria-label="미션" open>
+        <summary id="mission-header"><span>미션</span><span id="hud-time" aria-label="경과 시간">00:00</span><span id="mission-chevron" aria-hidden="true"></span></summary>
+        <div class="mission-row" id="mission-tutorial" data-done="false" data-celebrating="false" hidden><span class="mission-check" aria-hidden="true"></span><span id="mission-tutorial-caption" class="mission-caption"></span></div>
+        <div class="mission-row" id="mission-kill" data-done="false" data-celebrating="false"><span class="mission-check" aria-hidden="true"></span><span id="mission-kill-caption" class="mission-caption">모든 좀비 처치</span><span id="mission-count">0/10</span></div>
+        <div class="mission-row" id="mission-fly" data-done="false" data-celebrating="false"><span class="mission-check" aria-hidden="true"></span><span id="mission-bonus-caption" class="mission-caption">(보너스) 좀비를 파리떼로 처치</span></div>
+      </details>
+      <div id="hud-health" role="progressbar" aria-label="체력" aria-valuemin="0" aria-valuemax="25" aria-valuenow="25"><div id="hud-health-track"><div id="hud-health-fill"></div></div></div>
+      <div id="hud-kick" hidden>우클릭 / SPACE · 차기</div>
+    </div>
+    <div id="game-over" hidden role="dialog" aria-label="게임 종료">
+      <div><h1 id="game-over-title">GAME OVER</h1><p id="game-over-stats"></p><button id="restart-game">다시 시작</button></div>
+    </div>
+  <div id="controls">
+    <select id="stage-select" aria-label="스테이지">
+      <option value="original">기존 모드</option>
+      <option value="1">스테이지 1 · 축구공 차기 배우기</option>
+      <option value="2">스테이지 2 · 유리병과 조각 장판</option>
+    </select>
+    <select id="road-size" aria-label="도로 크기">
+      <option value="5">도로 5칸</option>
+      <option value="7">도로 7칸</option>
+    </select>
+  </div>
+  </div>
+  <script src="world-palette-source.js" defer></script>
+  <script src="rendering.js" defer></script>
+  <script src="vehicle-smoke-assets.js" defer></script>
+  <script src="blood-game-assets.js" defer></script>
+  <script src="zombie-impact-assets.js" defer></script>
+  <script src="interactive-prop-assets.js" defer></script>
+  <script src="prop-drum-fx-assets.js" defer></script>
+  <script src="prop-ambient-assets.js" defer></script>
+  <script src="stage-two-glass-assets.js" defer></script>
+  <script src="interactive-props.js" defer></script>
+  <script src="zombie-death.js" defer></script>
+  <script src="combat.js" defer></script>
+  <script src="background.js" defer></script>
+</body>
+</html>

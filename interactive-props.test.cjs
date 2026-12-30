@@ -4,6 +4,7 @@ global.window=global;
 require('./interactive-prop-assets.js');
 global.PropExplosionAssets=undefined;
 require('./prop-ambient-assets.js');
+require('./stage-two-glass-assets.js');
 require('./interactive-props.js');
 let zombies=[],vehicles=[],impacts=0,explosions=[],breaks=[],hits=[],waters=[];
 for(const asset of Object.values(PropAmbientAssets))asset.image={};
@@ -68,39 +69,52 @@ for(const [roadTop,roadRows] of [[192,7],[224,5]]){
   }
 }
 assert.equal(explosions.length,2);assert.equal(waters.length,2);assert(waters.every(w=>w[0]==='waterBottleBig'&&w[2]===49&&w[3]===3));
-// All player directions launch a spinning bottle at its original dimensions.
+// All deliberate kick directions launch a spinning bottle at its original dimensions.
 for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1],[1,1]]){
   props.reset(224,5);zombies=[];vehicles=[];
   const b=live();props.items=[b];b.x=320;b.y=150;
-  assert(props.launchBottle(b,dx,dy));assert(b.launched);
+  assert(props.kickBottle(b,dx,dy,950));assert(b.launched);assert(Math.abs(Math.hypot(b.vx,b.vy)-350)<1e-9);
   const before=[b.x,b.y];props.update(1000,.05,{x:0,y:0});
-  assert((b.x-before[0])*dx+(b.y-before[1])*dy>0&&b.angle>0);
+  assert((b.x-before[0])*dx+(b.y-before[1])*dy>0&&b.angle!==0);
   assert(Math.abs(b.vx*dy-b.vy*dx)<1e-8);
-  const out=[];props.submit({submit:o=>out.push(o)},1050);assert(out[0].rotation>0);
+  const out=[];props.submit({submit:o=>out.push(o)},1050);assert.notEqual(out[0].rotation,0);
 }
-// Real player contact launches; enemy hit reduces HP once and shatters.
+// Walking pushes without launching; direct kick damages once on the first
+// collision, then a second independent collision shatters and leaves shards.
 props.reset(224,5);let b=live();props.items=[b];b.x=320;b.y=150;
-const actor={x:b.x-16,y:b.y+5-25};zombies=[];props.moveBody(actor,0,-10,{push:true,time:1000,dt:.1});
-assert(b.launched&&b.vy<0);
+const actor={x:b.x-16,y:b.y+5-25,facing:'up'};zombies=[];props.moveBody(actor,0,-10,{push:true,time:1000,dt:.1});
+assert(!b.launched&&b.y<150&&b.impacts===0);
+assert(props.kickNearBottle(actor,null,1150));assert(b.launched&&b.vy<0);
 const enemy={x:304,y:90,hp:5,escaped:false};zombies=[enemy];
-for(let i=0;i<30&&!b.breaking;i++)props.update(1100+i*16,.016,actor);
-props.updateBreaking(9000);
-assert(b.destroyed&&enemy.hp===3&&hits.length===1&&breaks.length===1);
-props.update(1700,.1,actor);assert.equal(hits.length,1);assert.equal(breaks.length,1);
-// Wall, props and moving-car boxes also break an already rolling bottle.
+let now=1150;while(now<2000&&b.launched){now+=16;props.update(now,.016,actor);}
+assert.equal(enemy.hp,3);assert.equal(hits.length,1);assert.equal(b.impacts,1);assert(b.bump&&!b.breaking);
+assert(!props.kickBottle(b,0,-1,now+100));
+assert(props.kickBottle(b,0,-1,now+350));props.update(now+366,.016,actor);
+assert(b.breaking&&!b.destroyed);props.updateBreaking(now+686);
+assert(b.destroyed&&enemy.hp===1&&hits.length===2&&breaks.length===1&&props.glassPatches.length===1);
+props.update(now+700,.1,actor);assert.equal(hits.length,2);assert.equal(breaks.length,1);
 for(const kind of ['wall','prop','car','shot']){
   props.reset(224,5);b=live();const obstacle=props.items.find(p=>p.kind==='medkit');zombies=[];vehicles=[];
-  b.x=kind==='wall'?630:320;b.y=150;props.items=[b];
+  b.x=kind==='wall'?props.travelBounds(b).maxX-1:320;b.y=150;props.items=[b];
   if(kind==='prop'){obstacle.x=350;obstacle.y=150;props.items.push(obstacle);}
-  if(kind==='car')vehicles=[{left:344,right:358,top:136,bottom:155}];
-  props.launchBottle(b,1,0);
-  if(kind==='shot')props.hit(b,1500);
-  else for(let i=0;i<30&&!b.breaking;i++)props.update(1500+i*16,.016,actor);
-  assert(b.breaking&&!b.destroyed,'spins first on '+kind);props.updateBreaking(9000);
-  assert(b.destroyed,'shatters on '+kind);
+  if(kind==='car')vehicles=[{id:1,left:344,right:358,top:136,bottom:155,dx:0}];
+  assert(props.kickBottle(b,1,0,1500));
+  let t=1500;
+  if(kind==='shot')assert(props.hit(b,t+16));
+  else while(t<2000&&b.launched){t+=16;props.update(t,.016,actor);}
+  assert(b.impacts===1&&b.bump&&!b.breaking,'first distinct '+kind);
+  assert(!props.kickBottle(b,1,0,t+100));
+  if(kind==='shot')assert(props.hit(b,t+350));
+  else{
+    if(kind==='car')vehicles=[{id:2,left:344,right:358,top:136,bottom:155,dx:0}];
+    assert(props.kickBottle(b,1,0,t+350));
+    for(let j=1;j<=20&&!b.breaking;j++)props.update(t+350+j*16,.016,actor);
+  }
+  assert(b.breaking&&!b.destroyed,'spins second on '+kind);props.updateBreaking(9000);
+  assert(b.destroyed&&props.glassPatches.length===1,'shatters on '+kind);
 }
 assert.equal(breaks.length,5);assert(breaks.every(x=>x==='bottleShatter'));
-console.log('Props: selection, upper placement, large water bottle, fire/smoke, manhole cycle, glass bottle movement, enemy/wall/prop/car/shot collision and explosions passed.');
+console.log('Props: selection, upper placement, large water bottle, fire/smoke, manhole cycle, deliberate glass bottle kick, two impacts and shards passed.');
 
 // The retained large water bottle keeps its radius and impulse.
 props.reset(224,5);
@@ -117,9 +131,12 @@ const pos=props.flies.map(f=>[f.x,f.y]);
 for(let t=1016;t<2500;t+=16)props.updateFlies(t,.016);
 assert(attacks>0);assert(props.flies.some((f,i)=>f.x!==pos[i][0]||f.y!==pos[i][1]));
 props.updateFlies(7000,.016);assert.equal(props.flies.length,0);
+peel.x=320;peel.y=260; // clear area: full glide, no wall/solid in the way
 const trapped={x:peel.x-16,y:peel.y-peel.height/2-29,hp:5,escaped:false};
-assert(props.trapBanana(trapped));assert(trapped.slipOn);assert.equal(trapped.hp,5);
-trapped.x-=30;assert(!props.trapBanana(trapped));assert(!trapped.slipOn);
+assert(props.triggerBanana(trapped));assert(trapped.bananaSlip);assert.equal(trapped.hp,5);
+const startX=trapped.x;
+for(let t=0;t<1800;t+=16)props.updateBananaSlip(trapped,t,16);
+assert(!trapped.bananaSlip);assert(Math.abs(Math.abs(trapped.x-startX)-80)<1e-6);assert.equal(trapped.hp,5);
 props.reset(224,5);assert.equal(props.flies.length,0);
 console.log('Unused game prop source art removed, enhanced water, fly swarm targeting/expiry and banana trap passed.');
 
@@ -148,8 +165,8 @@ props.updateBlue(7000);assert(props.blueBurning(blue,7000)&&blue.blueFire.relit)
 assert(!props.douse({x:0,y:0,hp:5,escaped:false},1000));
 console.log('Blue fire zombie douse and relight passed.');
 
-// Ordinary props cannot enter the last sidewalk/curb tile, including a
-// launched, rotating bottle. The soccer ball is permanent and exempt.
+// Ordinary props cannot enter the last sidewalk/curb tile.
+// Both soccer and glass bottles can cross the road in every mode.
 for(const [roadTop,roadRows] of [[192,7],[224,5]]){
   props.reset(roadTop,roadRows);zombies=[];vehicles=[];
   const ball=props.items.find(p=>p.kind==='soccerBall');
@@ -162,9 +179,9 @@ for(const [roadTop,roadRows] of [[192,7],[224,5]]){
   assert(props.moveProp(drum,0,1,1000));
   assert(!props.moveProp(drum,0,1,1016));
   bottle.x=400;bottle.y=roadTop-25;
-  props.launchBottle(bottle,0,1);
-  for(let t=1000;t<2000&&!bottle.breaking;t+=16)props.update(t,.016,null);
-  assert(bottle.breaking&&props.propAllowed(bottle,bottle.y,true));
+  assert(props.kickBottle(bottle,0,1,1000));
+  for(let t=1016;t<1300;t+=16)props.update(t,.016,null);
+  assert(bottle.y>roadTop+25&&!bottle.breaking&&props.propAllowed(bottle,bottle.y,true));
   ball.x=300;ball.y=roadTop-24;
   assert(props.kickSoccer(ball,0,1,2000));
   for(let t=2016;t<2300;t+=16)props.updateSoccer(t,.016);
@@ -178,7 +195,7 @@ for(const [roadTop,roadRows] of [[192,7],[224,5]]){
   assert(!props.colliders().some(o=>o.prop===ball));
   assert(!props.hit(ball,3400)&&!ball.destroyed);
 }
-// Walking approaches but never dribbles; aimed kicks support all eight directions.
+// Walking can capture/dribble but never fires; aimed kicks support all eight directions.
 for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,1],[1,-1],[-1,-1]]){
   props.reset(224,5);zombies=[];vehicles=[];
   const ball=props.items.find(p=>p.kind==='soccerBall');props.items=[ball];
@@ -187,8 +204,12 @@ for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,1],[1,-1],[-1,-1]]){
   const actor={x:c.x-16-dx/d*17,y:c.y-29-dy/d*17};
   props.moveBody(actor,dx/d*10,dy/d*10,{push:true,time:1000});
   assert.equal(Math.hypot(ball.vx,ball.vy),0);
+  props.updateSoccer(1000,.016,actor);
+  assert.equal(ball.carrier,actor);
   assert(!props.kickNearPlayer({x:0,y:0},{x:c.x+dx*100,y:c.y+dy*100},1000));
-  assert(props.kickNearPlayer(actor,{x:c.x+dx*100,y:c.y+dy*100},1000));
+  const aim=props.soccerCenter(ball);
+  assert(props.kickNearPlayer(actor,{x:aim.x+dx*100,y:aim.y+dy*100},1000));
+  assert.equal(ball.carrier,null);assert.equal(ball.pickupAfter,1300);
   assert(Math.hypot(ball.vx,ball.vy)>400);
   assert(ball.vx*dx+ball.vy*dy>0,'kick direction '+[dx,dy]);
   assert(Math.abs(ball.vx*dy-ball.vy*dx)<1e-7);
@@ -307,7 +328,7 @@ for(const [roadTop,roadRows] of [[192,7],[224,5]]){
         y:side==='top'?Math.max(0,p.y-p.spec.depth-33-3):
           side==='bottom'?p.y+1+3-25:face-29};
       props.moveBody(actor,dx*16,dy*16,{...limits,push:true,time:7000});
-      if(p.spec.bottle)assert(p.launched&&p.vx*dx+p.vy*dy>0,'recover bottle '+side);
+      if(p.spec.bottle)assert(!p.launched&&p.impacts===0&&(p.x-original[0])*dx+(p.y-original[1])*dy>0,'recover bottle '+side);
       else assert((p.x-original[0])*dx+(p.y-original[1])*dy>0,'recover '+p.kind+' '+side);
       assert(props.positionAllowed(p,p.x,p.y));
     }
@@ -392,8 +413,8 @@ shot.x=296;shot.y=129+shot.height/2;shot.vx=0;shot.vy=0;
 hazards.updateSoccer(2000,.016,victimPlayer);assert.equal(shot.carrier,victimPlayer);assert.equal(playerHits.length,1);
 hazards.reset(224,5,{stageTwo:true});shot=hazards.items[0];hazards.items=[shot];
 shot.x=270;shot.y=126+shot.height/2;shot.vx=350;shot.vy=0;shot.launched=true;shot.playerContactAfter=3000;
-hazards.updateStageTwoBottles(2990,.015,victimPlayer);assert.equal(playerHits.length,1);
-hazards.updateStageTwoBottles(3001,.04,victimPlayer);assert.equal(playerHits.length,2);assert.equal(shot.impacts,1);
+hazards.updateBottles(2990,.015,victimPlayer);assert.equal(playerHits.length,1);
+hazards.updateBottles(3001,.04,victimPlayer);assert.equal(playerHits.length,2);assert.equal(shot.impacts,1);
 hazards.glassPatches=[{x:296,y:129},{x:296,y:129}];
 hazards.updateGlass(4000,victimPlayer,{x:260,y:129});
 assert.equal(playerSteps.length,1,'overlapping patches produce one shared injury event');
@@ -412,4 +433,83 @@ hazards.updateManhole(6779);assert.equal(manholeFinishes.length,0);
 hazards.updateManhole(6780);assert.equal(manholeFinishes.length,1);assert(!falling.manholeFall);
 hazards.updateManhole(6781);assert.equal(manholeFinishes.length,1);
 console.log('Fast player/ball and bottle contacts, safe pickup/launch, overlapping glass and fly attack, completed manhole kill passed.');
+}
+
+{
+// Mixed original scene: selecting the kick is based on what is present,
+// rather than the stage. Possession always wins over a closer bottle.
+let enemies=[],cars=[],contacts=[],kicks=[],injuries=0,glassHits=0,playerGlass=0;
+const scene=new InteractiveProps({width:640,height:352,assets:InteractivePropAssets,
+  ambient:PropAmbientAssets,explosions:{},getZombies:()=>enemies,getVehicles:()=>cars,
+  onZombieImpact(){},onExplosion(){},onContact(x,y,t,kind){contacts.push(kind);},
+  onSoccerKick(p){kicks.push(p.kind);},onSoccerHit(){injuries++;},
+  onGlassStep(z){z.hp-=2;glassHits++;},onPlayerGlassStep(){playerGlass++;}});
+const reset=()=>{enemies=[];cars=[];contacts=[];kicks=[];injuries=glassHits=playerGlass=0;scene.reset(224,5);
+  return [scene.soccerBall(),scene.items.find(p=>p.spec.bottle)];};
+let [ball,bottle]=reset();
+const player={x:304,y:131,facing:'right'};
+scene.items=[ball,bottle];Object.assign(ball,{x:340,y:167});Object.assign(bottle,{x:320,y:166.5});
+assert.equal(scene.nearKickable(player,1000),bottle);
+assert(scene.kickToward(scene.nearKickable(player,1000),player,null,1000));
+assert.deepEqual(kicks,['glassBottle']);assert.equal(bottle.vx,350);
+Object.assign(ball,{x:320,y:167});Object.assign(bottle,{x:310,y:166.5});
+assert(scene.captureSoccer(ball,player,1301));
+assert.equal(scene.nearKickable(player,1301),ball);
+assert(scene.kickToward(scene.nearKickable(player,1301),player,null,1301));
+assert.deepEqual(kicks,['glassBottle','soccerBall']);assert.equal(ball.vx,420);
+assert.equal(ball.pickupAfter,1601);assert(!ball.carrier);
+assert(!scene.captureSoccer(ball,player,1400));
+
+// A held soccer ball stays legal when its preferred front is blocked.
+[ball,bottle]=reset();
+const wall=scene.items.find(p=>p.kind==='barricadeV');
+scene.items=[ball,wall];
+Object.assign(player,{x:304,y:120,facing:'right'});
+Object.assign(ball,{x:320,y:154});Object.assign(wall,{x:345,y:170});
+scene.updateSoccer(2000,.016,player);assert.equal(ball.carrier,player);
+for(let i=1;i<=24;i++){
+  const t=2000+i*16;
+  scene.moveBody(player,1,0,{push:true,time:t,...scene.playerLimits()});
+  scene.updateSoccer(t,.016,player);
+  const c=scene.soccerCenter(ball);
+  assert(!scene.soccerContact(c.x,c.y,scene.soccerRadius(ball),scene.footprint(wall)),'held ball overlaps solid prop');
+  assert(scene.positionAllowed(ball,ball.x,ball.y));
+}
+assert.equal(injuries,0);assert.deepEqual(contacts,[]);
+
+// Moving car strikes a held ball exactly once; the ball is not destroyed.
+[ball]=reset();scene.items=[ball];Object.assign(player,{x:304,y:235,facing:'down'});
+Object.assign(ball,{x:320,y:269});
+scene.updateSoccer(3000,.016,player);assert.equal(ball.carrier,player);
+cars=[{id:'car-1',left:295,right:345,top:240,bottom:272,dx:85}];
+scene.updateCarriedSoccerTraffic(3050,.05);
+assert.equal(ball.carrier,null);assert(ball.vx>0&&!ball.destroyed);assert.deepEqual(contacts,['car']);
+assert(!scene.soccerContact(ball.x,ball.y-ball.height/2,scene.soccerRadius(ball),cars[0]));
+scene.updateCarriedSoccerTraffic(3050,.05);assert.deepEqual(contacts,['car']);
+
+// The same soccer ball can hit a bottle twice without double-spending
+// durability; actual shatter produces a permanent hazard in original mode.
+[ball,bottle]=reset();scene.items=[ball,bottle];
+Object.assign(bottle,{x:360,y:167});Object.assign(ball,{x:320,y:167});
+assert(scene.kickSoccer(ball,1,0,4000));
+for(let t=4016;t<4200;t+=16)scene.updateSoccer(t,.016);
+assert.equal(bottle.impacts,1);assert(!bottle.breaking);assert.deepEqual(contacts,['prop']);
+Object.assign(ball,{x:320,y:167,vx:0,vy:0});
+assert(scene.kickSoccer(ball,1,0,4700));
+for(let t=4716;t<4900;t+=16)scene.updateSoccer(t,.016);
+assert(bottle.breaking);assert.deepEqual(contacts,['prop','prop']);
+scene.updateBreaking(5300);assert(bottle.destroyed&&scene.glassPatches.length===1);
+const patch=scene.glassPatches[0];
+enemies=[{x:patch.x-16,y:patch.y-29,hp:5,index:1}];
+Object.assign(player,{x:patch.x-16,y:patch.y-29});
+scene.updateGlass(5301,player);assert.equal(enemies[0].hp,3);assert.equal(glassHits,1);assert.equal(playerGlass,1);
+assert.equal(scene.glassHopPose(enemies[0],5511).offsetY,-8);
+scene.updateGlass(5400);assert.equal(glassHits,1);
+const submitted=[];scene.submit({submit:o=>submitted.push(o)},6000);
+assert.equal(submitted.filter(o=>o.assetType==='glass-ground').length,1);
+scene.updateGlass(5951);assert.equal(enemies[0].hp,1);assert.equal(glassHits,2);
+scene.reset(192,7,{stageOne:true});assert.equal(scene.items.length,1);assert.equal(scene.glassPatches.length,0);
+scene.reset(224,5,{stageTwo:true});assert.equal(scene.items.length,10);assert.equal(scene.glassPatches.length,0);
+scene.reset(224,5);assert.equal(scene.items.length,11);assert.equal(scene.glassPatches.length,0);
+console.log('Shared original-mode selection, carried solid/car contact, ball-to-bottle impacts, shard render/damage and stage switching passed.');
 }

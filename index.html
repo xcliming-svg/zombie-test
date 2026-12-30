@@ -42,11 +42,12 @@
       color:var(--hud-text,#f4eee5); font-variant-numeric:tabular-nums;
       --hud-bg:#25272a; --hud-edge:#666365;
       --hp-track:#550208; --hp-fill:#b60004; --hp-hurt:#d00001; --hp-top:#454448; --hp-bottom:#37363b;
-      --hud-muted:#b6b2ab; --hud-done:#a4b282;
+      --hud-muted:#b6b2ab; --hud-done:#81b780; --hud-failed:#e45c5c;
     }
     /* Keep the completion pulse readable even when the final corpse
        brings up the result immediately. The game-over state itself is unchanged. */
     #game-hud[data-final-celebration="true"] { z-index:3; }
+    #game-hud[data-mission-failed="true"] { z-index:3; }
     #mission-panel, #hud-kick {
       position:absolute; background:var(--hud-bg); border:1px solid var(--hud-edge);
       box-shadow:1px 1px 0 #19191b;
@@ -89,13 +90,22 @@
       border:solid currentColor; border-width:0 1px 1px 0;
       transform:rotate(45deg); opacity:0;
     }
-    .mission-row[data-done="true"] { color:var(--hud-muted); }
+    .mission-row[data-done="true"] { color:var(--hud-done); }
+    .mission-row[data-done="true"] .mission-check { border-color:currentColor; }
     .mission-row[data-done="true"] .mission-check::after { opacity:1; }
-    .mission-row[data-celebrating="true"] { color:var(--hud-text); }
-    .mission-row[data-celebrating="true"] .mission-check { border-color:var(--hud-text); }
+    .mission-row[data-failed="true"] { color:var(--hud-failed); }
+    .mission-row[data-failed="true"] .mission-check { border-color:currentColor; }
+    .mission-row[data-failed="true"] .mission-check::before,
+    .mission-row[data-failed="true"] .mission-check::after {
+      content:""; position:absolute; left:2px; top:0; width:1px; height:5px;
+      background:currentColor; border:0; opacity:1; transform:rotate(45deg);
+    }
+    .mission-row[data-failed="true"] .mission-check::after { transform:rotate(-45deg); }
     .mission-row[data-celebrating="true"] .mission-check::after { opacity:0; }
     .mission-caption { min-width:0; white-space:normal; overflow-wrap:anywhere; transform-origin:left center; }
     #mission-count { flex:none; margin-left:auto; padding-left:4px; color:inherit; transform-origin:right center; }
+    #mission-kick-count { flex:none; margin-left:auto; padding-left:4px; color:inherit; }
+    #mission-kick-limit[data-exhausted="true"] { color:var(--hud-failed); }
     .mission-row[data-celebrating="true"] .mission-caption,
     .mission-row[data-celebrating="true"] #mission-count {
       animation:mission-complete 650ms ease-out both;
@@ -143,10 +153,10 @@
     }
     #game-over h1 { font-size: clamp(24px, 4vw, 48px); margin: 0 0 12px; }
     #game-over p { margin: 0 0 20px; }
-    #game-over[data-result="clear"] h1 { color:var(--hud-done,#a4b282); }
+    #game-over[data-result="clear"] h1 { color:var(--hud-done,#81b780); }
     #restart-game { padding: 10px 22px; color: white; background:var(--hp-fill,#b60004); border:1px solid var(--hp-hurt,#d00001);
       border-radius: 4px; cursor: pointer; font: inherit; }
-    #game-over[data-result="clear"] #restart-game { background:var(--hud-bg,#25272a); border-color:var(--hud-done,#a4b282); }
+    #game-over[data-result="clear"] #restart-game { background:var(--hud-bg,#25272a); border-color:var(--hud-done,#81b780); }
   </style>
 </head>
 <body>
@@ -158,9 +168,10 @@
     <div id="game-hud" aria-label="게임 상태">
       <details id="mission-panel" aria-label="미션" open>
         <summary id="mission-header"><span>미션</span><span id="hud-time" aria-label="경과 시간">00:00</span><span id="mission-chevron" aria-hidden="true"></span></summary>
-        <div class="mission-row" id="mission-tutorial" data-done="false" data-celebrating="false" hidden><span class="mission-check" aria-hidden="true"></span><span id="mission-tutorial-caption" class="mission-caption"></span></div>
-        <div class="mission-row" id="mission-kill" data-done="false" data-celebrating="false"><span class="mission-check" aria-hidden="true"></span><span id="mission-kill-caption" class="mission-caption">모든 좀비 처치</span><span id="mission-count">0/10</span></div>
-        <div class="mission-row" id="mission-fly" data-done="false" data-celebrating="false"><span class="mission-check" aria-hidden="true"></span><span id="mission-bonus-caption" class="mission-caption">(보너스) 좀비를 파리떼로 처치</span></div>
+        <div class="mission-row" id="mission-tutorial" data-done="false" data-failed="false" data-celebrating="false" hidden><span class="mission-check" aria-hidden="true"></span><span id="mission-tutorial-caption" class="mission-caption"></span></div>
+        <div class="mission-row" id="mission-kick-limit" data-exhausted="false" hidden><span class="mission-caption">축구공 차기</span><span id="mission-kick-count">6회 남음</span></div>
+        <div class="mission-row" id="mission-kill" data-done="false" data-failed="false" data-celebrating="false"><span class="mission-check" aria-hidden="true"></span><span id="mission-kill-caption" class="mission-caption">모든 좀비 처치</span><span id="mission-count">0/10</span></div>
+        <div class="mission-row" id="mission-fly" data-done="false" data-failed="false" data-celebrating="false"><span class="mission-check" aria-hidden="true"></span><span id="mission-bonus-caption" class="mission-caption">(보너스) 파리떼로 좀비 처치</span></div>
       </details>
       <div id="hud-health" role="progressbar" aria-label="체력" aria-valuemin="0" aria-valuemax="25" aria-valuenow="25"><div id="hud-health-track"><div id="hud-health-fill"></div></div></div>
       <div id="hud-kick" hidden>우클릭 / SPACE · 차기</div>
@@ -173,6 +184,8 @@
       <option value="original">기존 모드</option>
       <option value="1">스테이지 1 · 축구공 차기 배우기</option>
       <option value="2">스테이지 2 · 유리병과 조각 장판</option>
+      <option value="3">스테이지 3 · 제한된 기회</option>
+      <option value="4">스테이지 4 · 경로 변경</option>
     </select>
     <select id="road-size" aria-label="도로 크기">
       <option value="5">도로 5칸</option>

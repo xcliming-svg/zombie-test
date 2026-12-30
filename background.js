@@ -18,15 +18,42 @@
     fly:document.querySelector('#mission-fly'),time:document.querySelector('#hud-time'),
     killCaption:document.querySelector('#mission-kill-caption'),bonusCaption:document.querySelector('#mission-bonus-caption'),
     health:document.querySelector('#hud-health'),fill:document.querySelector('#hud-health-fill'),
-    hint:document.querySelector('#hud-kick')};
+    hint:document.querySelector('#hud-kick'),kickLimit:document.querySelector('#mission-kick-limit'),
+    kickCount:document.querySelector('#mission-kick-count')};
   let missionKills=0,missionFly=false,missionRicochet=false,kickPose=null;
-  let stageOne=false,stageTwo=false,missionGlassKills=0;
+  let stageOne=false,stageTwo=false,stageThree=false,stageFour=false,missionGlassKills=0,missionSoccerKicks=0,missionDamageTaken=0;
   const DRIBBLE_GOAL_DISTANCE=14, MISSION_COMPLETE_MS=650, MISSION_CHECK_HOLD_MS=220;
   let missionDribbleDistance=0;
   const missionPulseUntil=new Map();
-  const fixedStage=()=>stageOne||stageTwo;
+  const fixedStage=()=>stageOne||stageTwo||stageThree||stageFour;
+  function selectStageMode(value){
+    stageOne=value==='1';stageTwo=value==='2';stageThree=value==='3';stageFour=value==='4';
+  }
   const STAGE_ONE_SPRITES=[0,2,9,14,18,27,33,60];
   const STAGE_TWO_SPRITES=[...STAGE_ONE_SPRITES,1,4];
+  const STAGE_THREE_SPRITES=[0,2,9,14,18,27];
+  const STAGE_THREE_KICK_LIMIT=6,STAGE_THREE_BONUS_KICK_LIMIT=4;
+  // Five 80px-spaced lane centres. One movable peel redirects two
+  // sequential columns onto already-established glass patches.
+  const STAGE_FOUR_LANES=[160,240,320,400,480];
+  const STAGE_FOUR_SPRITES=STAGE_ONE_SPRITES;
+  function stageFourPlacements(roadTop,assets){
+    return [['bananaPeel',WIDTH/2,roadTop-35+assets.bananaPeel.h/2,0]];
+  }
+  // Three predictable pairs, with the fast zombies in front on the outside.
+  // Bottles start slightly off each walking lane (outside the shard radius).
+  const STAGE_THREE_LANES=Object.freeze([
+    {x:144,bottleOffset:26,fastFront:true,angle:-.28},
+    {x:320,bottleOffset:-26,fastFront:false,angle:.35},
+    {x:496,bottleOffset:26,fastFront:true,angle:-.42}
+  ]);
+  function stageThreePlacements(roadTop,roadRows,assets){
+    const center=roadTop+roadRows*8;
+    return [
+      ['soccerBall',WIDTH/2,center+18+assets.soccerBall.h/2,0],
+      ...STAGE_THREE_LANES.map(l=>['glassBottle',l.x+l.bottleOffset,center-15+assets.glassBottle.h/2,l.angle])
+    ];
+  }
   const STAGE_ONE_HP=4, STAGE_ONE_SPEED=5, STAGE_ONE_FAST_SPEED=7.5;
   const DEFENSE_EDGE_Y=HEIGHT-HP_HEIGHT-23; // closer to the overlaid HP strip
   const DEFENSE_STRIKE_TIMES=[220,650], DEFENSE_ATTACK_PERIOD=2550;
@@ -351,7 +378,7 @@
     const secs=delta/1000;
     const step=mouseMoveTarget?Math.min(PLAYER_SPEED*secs,magnitude):PLAYER_SPEED*secs;
     // Only voluntary movement while the ball is already owned counts as dribbling.
-    const dribbling=stageOne&&props.nearSoccer(player)?.carrier===player;
+    const dribbling=stageOne&&!!props.carriedSoccer(player);
     const moved=props.moveBody(player,ix/magnitude*step,iy/magnitude*step,{...limits,push:true,time,dt:secs});
     const distance=Math.hypot(moved.dx,moved.dy);
     if(dribbling)missionDribbleDistance=Math.min(DRIBBLE_GOAL_DISTANCE,missionDribbleDistance+distance);
@@ -360,7 +387,9 @@
   }
 
   function tryKick(time,aim){
-    if(gameOver||!props.nearKickable(player,time))return false;
+    if(gameOver)return false;
+    const targetProp=props.nearKickable(player,time);
+    if(!targetProp)return false;
     if(!player.knockback){
       // Clicking any visible part of a zombie targets its ground-level body,
       // where the rolling ball actually collides. Empty ground is free aim.
@@ -370,12 +399,24 @@
           const b=getZombieBounds(z);
           return aim.x>=b.left&&aim.x<=b.right&&aim.y>=b.top&&aim.y<=b.bottom;
         }).sort((a,b)=>b.y-a.y)[0];
-        if(target)aim={x:target.x+16,y:fixedStage()?Math.min(target.y+26,HEIGHT-HP_HEIGHT-22):target.y+26};
+        if(target)aim={x:target.x+16,y:Math.min(target.y+26,HEIGHT-HP_HEIGHT-22)};
       }
-      if(stageTwo)props.kickNearBottle(player,aim,time);
-      else props.kickNearPlayer(player,aim,time);
+      props.kickToward(targetProp,player,aim,time);
     }
     return true; // near the ball, even cooldown clicks are a kick attempt
+  }
+
+  // Shared kick callback: only a successful deliberate kick reaches this.
+  // Stage 3's budget belongs to mission state, not object physics.
+  function handlePropKick(p,time,dx,dy){
+    GameRendering.markActionFeedback(player,'attack',time);
+    kickPose={time,dx,dy};player.facing=Math.abs(dx)>Math.abs(dy)?(dx>0?'right':'left'):(dy>0?'down':'up');
+    const c=props.soccerCenter(p);combat.contactImpact(c.x-dx*5,c.y-dy*5,time);
+    if(stageThree&&p.spec.soccer&&!gameOver){
+      missionSoccerKicks++;
+      // The sixth shot still plays out; subsequent kicks and auto-possession are blocked.
+      updateHUD(time);
+    }
   }
 
   function submitPlayer(renderer, time) {
@@ -588,10 +629,31 @@
     if (zombieLayouts.has(topRows)) return zombieLayouts.get(topRows);
     if(fixedStage()){
       // Fixed group of plain sprites, no blue-fire zombie or respawns.
-      const indices=(stageTwo?STAGE_TWO_SPRITES:STAGE_ONE_SPRITES).slice();
+      const indices=(stageFour?STAGE_FOUR_SPRITES:stageThree?STAGE_THREE_SPRITES:stageTwo?STAGE_TWO_SPRITES:STAGE_ONE_SPRITES).slice();
       for(let i=indices.length-1;i>0;i--){
         const j=Math.floor(Math.random()*(i+1));
         [indices[i],indices[j]]=[indices[j],indices[i]];
+      }
+      if(stageFour){
+        const layout=indices.map((index,slot)=>{
+          const wave=Math.floor(slot/2),row=slot%2;
+          const z=createZombie(STAGE_FOUR_LANES[wave%2?3:1]-ZOMBIE_SIZE/2,72-wave*80-row*32,index,slot);
+          Object.assign(z,{hp:STAGE_ONE_HP,maxHp:STAGE_ONE_HP,active:true,speed:STAGE_ONE_SPEED});
+          return z;
+        });
+        zombieLayouts.set(topRows,layout);
+        return layout;
+      }
+      if(stageThree){
+        const layout=indices.map((index,slot)=>{
+          const lane=STAGE_THREE_LANES[Math.floor(slot/2)],front=slot%2===0;
+          const z=createZombie(lane.x-ZOMBIE_SIZE/2,front?52:4,index,slot);
+          Object.assign(z,{hp:STAGE_ONE_HP,maxHp:STAGE_ONE_HP,active:true,
+            speed:front&&lane.fastFront?STAGE_ONE_FAST_SPEED:STAGE_ONE_SPEED});
+          return z;
+        });
+        zombieLayouts.set(topRows,layout);
+        return layout;
       }
       const layout=indices.map((index,slot)=>{
         const x=(WIDTH-ZOMBIE_SIZE)/2+(slot-(indices.length-1)/2)*36+(Math.random()-.5)*10;
@@ -774,9 +836,12 @@
       for(const z of zombies){
         if(z.hp<=0||z.escaped)continue;
         z.previousFoot=zombieFoot(z);
-        if(z.knockback||time<(z.hitFlashUntil||0)||(stageTwo&&props.glassHopPose(z,time)))continue;
-        const moved=props.moveBody(z,0,z.speed*seconds,{time,minY:0,maxY:bottom});
+        if(z.knockback||time<(z.hitFlashUntil||0)||props.glassHopPose(z,time))continue;
+        if(props.updateBananaSlip(z,time,delta))continue;
+        // Offscreen single-file entrants may advance naturally toward y=0.
+        const moved=props.moveBody(z,0,z.speed*seconds,{time,minY:Math.min(0,z.y),maxY:bottom});
         z.walkDistance+=Math.abs(moved.dy);
+        props.triggerBanana(z,z.previousFoot,zombieFoot(z));
       }
       return;
     }
@@ -796,10 +861,14 @@
       }
       const foot = zombieFoot(zombie);
       zombie.previousFoot = foot;
-      if (zombie.knockback || time < (zombie.hitFlashUntil || 0)) continue;
+      if (zombie.knockback || time < (zombie.hitFlashUntil || 0) || props.glassHopPose(zombie,time)) continue;
       const type = zombie.type;
-      if(props.trapBanana(zombie)){
-        zombie.walkDistance+=type.speed*3*seconds; // 미끄러져 발을 버둥거림
+      if(props.updateBananaSlip(zombie,time,delta)){
+        if(!zombie.bananaSlip){
+          // Resume from the new position, never pull back to an old zigzag lane.
+          zombie.angle=0;zombie.evadeDirection=0;
+          if(zombie.roadEntered)beginZigzag(zombie);
+        }
         continue;
       }
       if (!zombie.active) {
@@ -828,7 +897,7 @@
       const dy = Math.cos(zombie.angle) * zombie.speed * seconds;
       const moved=props.moveBody(zombie,dx,dy,{time,minY:-Infinity,maxY:DEFENSE_EDGE_Y});
       zombie.walkDistance+=Math.hypot(moved.dx,moved.dy);
-      props.trapBanana(zombie);
+      props.triggerBanana(zombie,zombie.previousFoot,zombieFoot(zombie));
     }
   }
 
@@ -849,7 +918,7 @@
   function updateDefenseAttacks(time){
     if(gameOver)return;
     for(const z of getZombieLayout(activeTopRows)){
-      if(z.hp<=0||z.escaped||!z.active||z.knockback||time<(z.hitFlashUntil||0)||(stageTwo&&props.glassHopPose(z,time))||z.y<DEFENSE_EDGE_Y-.01){
+      if(z.hp<=0||z.escaped||!z.active||z.knockback||time<(z.hitFlashUntil||0)||props.glassHopPose(z,time)||z.bananaSlip||z.y<DEFENSE_EDGE_Y-.01){
         z.edgeAttack=null;
         continue;
       }
@@ -902,7 +971,7 @@
 
   // Four injury levels, plus healthy/no effect and dead/no ongoing effect.
   // All four are complete, existing hit animations at native artwork size.
-  const STAGE_ONE_BLEED_TIERS=Object.freeze([
+  const ZOMBIE_BLEED_TIERS=Object.freeze([
     {assetId:'blood_hit_4',pause:600},
     {assetId:'blood_hit_2',pause:200},
     {assetId:'blood_hit_3',pause:100},
@@ -911,13 +980,13 @@
   function zombieBleedTier(z){
     if(!(z.hp>0&&z.maxHp>0)||z.hp>=z.maxHp)return null;
     const ratio=z.hp/z.maxHp;
-    return STAGE_ONE_BLEED_TIERS[ratio>=.75?0:ratio>=.5?1:ratio>=.25?2:3];
+    return ZOMBIE_BLEED_TIERS[ratio>=.75?0:ratio>=.5?1:ratio>=.25?2:3];
   }
   function selectZombieBloodAsset(z,assets){
     const id=z.hp<=0?'blood_hit_2':zombieBleedTier(z)?.assetId;
     return assets.find(a=>a.id===id)||null;
   }
-  function stageOneBodyBloodY(z,offsetY=0){
+  function zombieBodyBloodY(z,offsetY=0){
     // Anchor at the lower torso, keeping the origin visible above the HP strip.
     return Math.min(z.y+22+offsetY,HEIGHT-HP_HEIGHT-3);
   }
@@ -937,7 +1006,7 @@
     const frame=Math.min(asset.frames-1,Math.floor(age*asset.fps/1000));
     renderer.submit({assetType:'zombie-bleed',source:asset.image,
       sourceRect:{x:(frame%asset.columns)*asset.w,y:Math.floor(frame/asset.columns)*asset.h,width:asset.w,height:asset.h},
-      x:z.x+16,y:fixedStage()?stageOneBodyBloodY(z,attack?.offsetY||0):z.y+20+(attack?.offsetY||0),anchorX:asset.anchor[0],anchorY:asset.anchor[1],
+      x:z.x+16,y:zombieBodyBloodY(z,attack?.offsetY||0),anchorX:asset.anchor[0],anchorY:asset.anchor[1],
       sortGroundY:z.y+30,sortOrder:1});
   }
 
@@ -946,7 +1015,7 @@
     for (const zombie of getZombieLayout(activeTopRows)) {
       const { x, y, index, type, walkDistance, hp, knockback, escaped, hitFlashUntil = 0 } = zombie;
       if (!zombie.manholeFall&&(escaped || zombie.deathFinished || hp <= 0 && !knockback && time >= hitFlashUntil || y + ZOMBIE_SIZE <= 0)) continue;
-      const hop=stageTwo?props.glassHopPose(zombie,time):null;
+      const hop=props.glassHopPose(zombie,time);
       const pose = hop?.walkPose??Math.floor(walkDistance / type.stride * WALK_POSES.length) % WALK_POSES.length;
       const sx = (index % ZOMBIE_SHEET_COLS) * ZOMBIE_SIZE;
       const sy = Math.floor(index / ZOMBIE_SHEET_COLS) * ZOMBIE_SIZE + pose * sheetHeight;
@@ -991,7 +1060,7 @@
       renderer.submit({
         assetType: 'zombie', feedback, source: bodyAtlas,
         sourceRect: { x: sx, y: sy, width: ZOMBIE_SIZE, height: ZOMBIE_SIZE },
-        x, y, width: ZOMBIE_SIZE, height: ZOMBIE_SIZE,sortGroundY:fixedStage()?y+30:null
+        x, y, width: ZOMBIE_SIZE, height: ZOMBIE_SIZE,sortGroundY:y+30
       });
       submitZombieBleeding(renderer,zombie,time,null);
     }
@@ -1032,12 +1101,10 @@
   }
 
   function getZombieBloodOrigin(zombie, hitX, hitY) {
-    // 원본 32px 좀비의 16~25행은 몸통, 26~29행은 다리.
-    // 발/머리 등 몸통 바깥을 맞아도 혈흔은 몸통 중앙에 보이도록 한다.
-    const localY = hitY - zombie.y;
+    // All hits use the same lower-torso blood origin above the HP strip.
     return {
       x: zombie.x + Math.max(13, Math.min(19, hitX - zombie.x)),
-      y: fixedStage()?stageOneBodyBloodY(zombie):zombie.y + (localY >= 16 && localY <= 23 ? localY : 20)
+      y: zombieBodyBloodY(zombie)
     };
   }
 
@@ -1249,18 +1316,27 @@
     }
   }
 
-  function missionTarget(){return stageTwo?STAGE_TWO_SPRITES.length:stageOne?STAGE_ONE_SPRITES.length:10;}
-  function missionBonus(){return stageTwo?missionGlassKills===missionTarget():stageOne?missionRicochet:missionFly;}
+  function missionTarget(){return stageFour?STAGE_FOUR_SPRITES.length:stageThree?STAGE_THREE_SPRITES.length:stageTwo?STAGE_TWO_SPRITES.length:stageOne?STAGE_ONE_SPRITES.length:10;}
+  function missionBonus(){
+    if(stageThree||stageFour){
+      return missionKills>=missionTarget()&&(stageThree?missionSoccerKicks<=STAGE_THREE_BONUS_KICK_LIMIT:missionDamageTaken===0);
+    }
+    return stageTwo?missionGlassKills===missionTarget():stageOne?missionRicochet:missionFly;
+  }
+  function remainingSoccerKicks(){return Math.max(0,STAGE_THREE_KICK_LIMIT-missionSoccerKicks);}
+  function kickBudgetExhausted(){return stageThree&&remainingSoccerKicks()===0;}
   // One objective state determines both HUD checks and the stage result.
   // Future required objectives join the list; bonuses never gate clear.
   function missionState(){
     const target=missionTarget(),bonus=missionBonus();
     const objectives=[
-      {key:'tutorial',required:fixedStage(),done:stageOne?missionDribbleDistance>=DRIBBLE_GOAL_DISTANCE:
-        stageTwo&&props.glassPatches.length>0},
       {key:'kill',required:true,done:missionKills>=target},
       {key:'fly',required:false,done:bonus}
     ];
+    if(!stageThree&&!stageFour)objectives.unshift(
+      {key:'tutorial',required:fixedStage(),done:stageOne?missionDribbleDistance>=DRIBBLE_GOAL_DISTANCE:
+        stageTwo&&props.glassPatches.length>0}
+    );
     return {target,bonus,objectives,cleared:objectives.every(objective=>!objective.required||objective.done)};
   }
   function recordMissionKill(z,cause){
@@ -1280,15 +1356,20 @@
     gameOver=true;gameEndTime=time;pressedKeys.clear();mouseMoveTarget=null;player.moving=false;
     gameOverTitle.textContent=cleared?'STAGE CLEAR':'GAME OVER';
     gameOverPanel.dataset.result=cleared?'clear':'failed';
-    gameOverStats.textContent=cleared?'좀비 처치 '+target+' / '+target+' · 보너스 미션 '+(bonus?'달성':'미달성'):
-      '처치한 좀비 '+missionKills+' / '+target;
+    let stats='좀비 처치 '+Math.min(missionKills,target)+' / '+target;
+    if(stageThree)stats+=' · 축구공 차기 '+missionSoccerKicks+' / '+STAGE_THREE_KICK_LIMIT+'회';
+    if(stageFour)stats+=' · 받은 피해 '+missionDamageTaken;
+    if(cleared||stageThree||stageFour)stats+=' · 보너스 미션 '+(bonus?'달성':'미달성');
+    gameOverStats.textContent=stats;
     gameOverPanel.hidden=false;
     return true;
   }
   function loseHealth(amount,time){
     if(gameOver||!(amount>0)||!Number.isFinite(amount))return false;
     // Objective / HP damage and actual bodily hits are independent.
-    health=Math.max(0,health-amount);
+    const nextHealth=Math.max(0,health-amount);
+    missionDamageTaken+=health-nextHealth;
+    health=nextHealth;
     hpHurtUntil=time+135;
     finishGame(time);
     return true;
@@ -1363,15 +1444,21 @@
     else if(!done)missionPulseUntil.delete(row);
     const celebrating=done&&time<(missionPulseUntil.get(row)??-Infinity);
     const doneValue=String(done),pulseValue=String(celebrating);
+    const failedValue=String(gameOver&&!row.hidden&&!done);
     if(row.dataset.done!==doneValue)row.dataset.done=doneValue;
+    if(row.dataset.failed!==failedValue)row.dataset.failed=failedValue;
     if(row.dataset.celebrating!==pulseValue)row.dataset.celebrating=pulseValue;
     return celebrating;
   }
   function updateHUD(time){
     const seconds=Math.floor(invasionElapsed/1000);
     hud.time.textContent=String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0');
-    const {target,objectives}=missionState();
+    const {target,objectives,cleared}=missionState();
     hud.count.textContent=Math.min(missionKills,target)+'/'+target;
+    if(stageThree){
+      hud.kickCount.textContent=remainingSoccerKicks()+'회 남음';
+      hud.kickLimit.dataset.exhausted=String(kickBudgetExhausted());
+    }
     let completionVisible=false;
     for(const {key,done} of objectives){
       const row=hud[key];
@@ -1381,6 +1468,7 @@
     // Do not delay the stage result for presentation. Keep the HUD pulse and
     // its settled check briefly readable above the existing result overlay.
     gameHud.dataset.finalCelebration=String(gameOver&&completionVisible);
+    gameHud.dataset.missionFailed=String(gameOver&&!cleared);
     hud.health.setAttribute('aria-valuenow',String(health));
     hud.fill.style.width=(health/MAX_HP*100)+'%';
     // Only the existing HP fill brightens briefly after real damage, no extra stripe.
@@ -1393,16 +1481,23 @@
     zombieLayouts.clear();
     invasionElapsed = 0;
     missionKills=0;missionFly=false;missionRicochet=false;missionGlassKills=0;kickPose=null;
-    missionDribbleDistance=0;missionPulseUntil.clear();
+    missionDribbleDistance=0;missionSoccerKicks=0;missionDamageTaken=0;missionPulseUntil.clear();
     for(const row of [hud.tutorial,hud.kill,hud.fly]){
-      row.dataset.done='false';row.dataset.celebrating='false';
+      row.dataset.done='false';row.dataset.failed='false';row.dataset.celebrating='false';
     }
-    gameHud.dataset.finalCelebration='false';
-    hud.tutorial.hidden=!fixedStage();
-    hud.tutorialCaption.textContent=stageOne?'축구공 드리블하기':stageTwo?'유리병 깨기':'';
+    gameHud.dataset.finalCelebration='false';gameHud.dataset.missionFailed='false';
+    hud.tutorial.hidden=!(stageOne||stageTwo);
+    hud.fly.hidden=false;
+    hud.kickLimit.hidden=!stageThree;
+    hud.kickLimit.dataset.exhausted='false';
+    hud.kickCount.textContent=STAGE_THREE_KICK_LIMIT+'회 남음';
+    hud.tutorialCaption.textContent=stageOne?'축구공 드리블':stageTwo?'유리병 파괴':'';
     defenseHpNextHitAt=0;
-    hud.killCaption.textContent=stageTwo?'유리병으로 좀비 처치':stageOne?'축구공으로 좀비 처치':'모든 좀비 처치';
-    hud.bonusCaption.textContent=stageTwo?'(보너스) 유리 조각 장판으로만 10마리 처치':stageOne?'(보너스) 공을 반사시켜 다른 좀비 공격':'(보너스) 좀비를 파리떼로 처치';
+    hud.killCaption.textContent=stageFour?'바나나로 경로를 바꿔 좀비 처치':stageTwo?'유리병으로 좀비 처치':stageOne?'축구공으로 좀비 처치':'모든 좀비 처치';
+    hud.bonusCaption.textContent='(보너스) '+(stageFour?'피해 없이 모든 좀비 처치':
+      stageThree?'축구공 차기 '+STAGE_THREE_BONUS_KICK_LIMIT+'회 이하로 모든 좀비 처치':
+      stageTwo?'유리 조각 장판으로만 좀비 10마리 처치':
+      stageOne?'축구공 반사로 다른 좀비 공격':'파리떼로 좀비 처치');
     nextReleaseAt = 0;
     releaseSerial = 0;
     health = MAX_HP;
@@ -1421,7 +1516,12 @@
     player.actionFeedback=null;
     mouseMoveTarget=null;
     player.walkElapsed = 0;
-    props.reset(activeTopRows*TILE,activeRoadRows,{stageOne,stageTwo});
+    props.reset(activeTopRows*TILE,activeRoadRows,{stageOne,stageTwo,
+      placements:stageFour?stageFourPlacements(activeTopRows*TILE,props.assets):stageThree?stageThreePlacements(activeTopRows*TILE,activeRoadRows,props.assets):null});
+    if(stageFour){
+      const patchY=activeTopRows*TILE+activeRoadRows*8;
+      for(const i of [0,2,4])props.addGlassPatchAt(STAGE_FOUR_LANES[i],patchY,time);
+    }
     pressedKeys.clear();
     combat.effects.length = 0;
     combat.bloodStains.length = 0;
@@ -1461,7 +1561,7 @@
       if(!gameOver)updatePlayer(delta,time);
       // Follow a carried ball before testing a completed dribble, so the
       // final visible pose agrees with the completed movement.
-      const carried=!gameOver&&stageOne&&props.nearSoccer(player)?.carrier===player;
+      const carried=!gameOver&&!!props.carriedSoccer(player);
       if(carried)props.updateSoccer(time,delta/1000,player);
       if(!gameOver)finishGame(time);
       if(!gameOver)combat.applyPendingHitReactions(time);
@@ -1476,7 +1576,8 @@
       if(!gameOver)finishGame(time);
       if(!gameOver)updateTraffic(time, delta);
       if(!gameOver&&!carried)props.updateSoccer(time,delta/1000,player);
-      if(!gameOver&&stageTwo)props.updateGlass(time,player,previousPlayer);
+      if(!gameOver)props.updateCarriedSoccerTraffic(time,delta/1000);
+      if(!gameOver)props.updateGlass(time,player,previousPlayer);
       if(!gameOver)checkVehicleCollisions(time,previousPlayer);
       if(!gameOver)finishGame(time);
       if(!gameOver)checkPlayerCollisions(time, previousPlayer);
@@ -1515,11 +1616,8 @@
       width:WIDTH,height:HEIGHT-HP_HEIGHT,assets:propAssets,explosions:explosionAssets,ambient:ambientAssets,getVehicles:getVehicleColliders,
       getZombies:()=>getZombieLayout(activeTopRows),
       onMedkit:()=>healPlayer(),
-      onSoccerKick:(p,time,dx,dy)=>{
-        GameRendering.markActionFeedback(player,'attack',time);
-        kickPose={time,dx,dy};player.facing=Math.abs(dx)>Math.abs(dy)?(dx>0?'right':'left'):(dy>0?'down':'up');
-        const c=props.soccerCenter(p);combat.contactImpact(c.x-dx*5,c.y-dy*5,time);
-      },
+      canControlSoccer:()=>!kickBudgetExhausted(),
+      onSoccerKick:handlePropKick,
       onContact:(x,y,time)=>combat.contactImpact(x,y,time),
       onPlayerImpact:(dx,dy,time,x,y)=>hurtPlayer(time,dx,dy,1,16,{x,y}),
       onPlayerGlassStep:(patch,time)=>hurtPlayer(time,0,0,1,0),
@@ -1527,7 +1625,7 @@
         if(hurtPlayer(time,0,0,1,0))combat.addEffect(ambientAssets.flySting,f.x,f.y,time);
       },
       onSoccerHit:(z,p,damage,dx,dy,time,x,y,ricochet)=>{
-        if(combat.damageZombie(z,damage,x,y,time,{contact:true,impulse:{dx,dy},cause:stageOne?'soccer':'other'})){
+        if(combat.damageZombie(z,damage,x,y,time,{contact:true,impulse:{dx,dy},cause:'soccer'})){
           if(stageOne&&ricochet)missionRicochet=true;
         }
       },
@@ -1536,8 +1634,8 @@
         startZombieKnockback(z,dx,dy,time,15,220);
       },
       onBottleHit:(z,p,dx,dy,time,x,y)=>{
-        if(stageTwo)z.bottleHit=true;
-        combat.damageZombie(z,p.spec.damage,x,y,time,{contact:true,impulse:{dx,dy},cause:stageTwo?'bottle':'other'});
+        z.bottleHit=true;
+        combat.damageZombie(z,p.spec.damage,x,y,time,{contact:true,impulse:{dx,dy},cause:'bottle'});
       },
       onGlassStep:(z,patch,time)=>{
         // The shard hazard has a dedicated hop, not a collision impulse.
@@ -1583,7 +1681,7 @@
     });
 
     assetStyles = new GameRendering.AssetStyleSystem(sheets.zombies,window.RuinedTownPaletteSource,[sheets.playerIdle,sheets.playerWalk]);
-    const hudColors={'--hud-bg':'#25272a','--hud-edge':'#666365','--hp-top':'#454448','--hp-bottom':'#37363b','--hud-text':'#f4eee5','--hud-muted':'#b6b2ab','--hud-done':'#a4b282'};
+    const hudColors={'--hud-bg':'#25272a','--hud-edge':'#666365','--hp-top':'#454448','--hp-bottom':'#37363b','--hud-text':'#f4eee5','--hud-muted':'#b6b2ab','--hud-done':'#81b780','--hud-failed':'#e45c5c'};
     for(const [key,color] of Object.entries(hudColors)){
       const mapped=assetStyles.cssColor('ui',color);
       gameHud.style.setProperty(key,mapped);gameOverPanel.style.setProperty(key,mapped);
@@ -1597,6 +1695,9 @@
     // 미등록 종류 및 모든 submit 입력에도 기본 스타일/공통 그림자가 자동 적용된다.
     assetStyles.registerType('soccer-ball',{...assetStyles.profile('interactive-prop'),castsShadow:true,receivesLight:false});
     assetStyles.registerType('ground-prop',{...assetStyles.profile('interactive-prop'),castsShadow:false,renderLayer:-2});
+    // Floor-level peel is always drawn below characters, with the same
+    // native asset, palette and common shadow as other props.
+    assetStyles.registerType('banana-peel',{...assetStyles.profile('interactive-prop'),renderLayer:-.5});
     assetStyles.registerType('glass-ground',{outline:'none',castsShadow:false,renderLayer:-2,receivesLight:false});
     assetStyles.registerType('manhole-open',{...assetStyles.profile('ground-prop'),brightness:-33});
     assetStyles.registerType('zombie-fall',{outline:'none',castsShadow:false});
@@ -1630,7 +1731,7 @@
     setupPlayerControls();
     const render = () => drawBackground(Number(roadSize.value) === 7 ? 7 : 5);
     stageSelect.addEventListener('change',()=>{
-      stageOne=stageSelect.value==='1';stageTwo=stageSelect.value==='2';
+      selectStageMode(stageSelect.value);
       resetGame(performance.now());
       stageSelect.blur();
     });
@@ -1640,7 +1741,7 @@
       roadSize.blur();
     });
     document.querySelector('#restart-game').addEventListener('click', () => resetGame(performance.now()));
-    stageOne=stageSelect.value==='1';stageTwo=stageSelect.value==='2';
+    selectStageMode(stageSelect.value);
     render();
     resetGame(performance.now());
     requestAnimationFrame(animate);

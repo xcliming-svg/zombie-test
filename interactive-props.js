@@ -24,6 +24,7 @@
   const SOCCER_DAMAGE=2, SOCCER_MIN_HIT_SPEED=35, SOCCER_HIT_COOLDOWN=350, SOCCER_SPEED=420, SOCCER_REACH=10;
   const ACTOR_SIZE=32, PLAYER_ACCESS_GAP=3;
   const SOCCER_PICKUP_GRACE=300, SOCCER_CARRY_SLIDE=260;
+  const BANANA_WOBBLE_MS=200, BANANA_SLIDE_MS=1500, BANANA_SLIDE_DISTANCE=80;
   const CARRY_DIRECTIONS=['up','right','down','left'];
   const carryDirection=(dx,dy)=>Math.abs(dy)>=Math.abs(dx)?(dy<0?'up':'down'):(dx<0?'left':'right');
   const BRAIN = {17:[16,8],22:[14,8],35:[13,8],55:[19,7],56:[19,8]};
@@ -31,11 +32,11 @@
   const clamp = (n,a,b) => Math.max(a,Math.min(b,n));
   const feet = (actor,x=actor.x,y=actor.y) => ({left:x+10,right:x+22,top:y+25,bottom:y+33});
   class InteractiveProps {
-    constructor({width,height,assets,explosions,ambient={},getZombies,getVehicles=()=>[],onZombieImpact,onExplosion,onBottleHit=()=>{},onBottleBreak=()=>{},onWaterBurst=()=>{},onFlyHit=()=>{},onSwarm=()=>{},onBurnTick=()=>{},onManholeEnter=()=>{},onManholeSwallow=()=>{},onManholeComplete=()=>{},onMedkit=()=>false,onContact=()=>{},onSoccerHit=()=>{},onSoccerKick=()=>{},onGlassStep=()=>{},onPlayerImpact=()=>{},onPlayerGlassStep=()=>{},onPlayerFlyHit=()=>{}}) {
-      Object.assign(this,{width,height,assets,explosions,ambient,getZombies,getVehicles,onZombieImpact,onExplosion,onBottleHit,onBottleBreak,onWaterBurst,onFlyHit,onSwarm,onBurnTick,onManholeEnter,onManholeSwallow,onManholeComplete,onMedkit,onContact,onSoccerHit,onSoccerKick,onGlassStep,onPlayerImpact,onPlayerGlassStep,onPlayerFlyHit});
+    constructor({width,height,assets,explosions,ambient={},getZombies,getVehicles=()=>[],onZombieImpact,onExplosion,onBottleHit=()=>{},onBottleBreak=()=>{},onWaterBurst=()=>{},onFlyHit=()=>{},onSwarm=()=>{},onBurnTick=()=>{},onManholeEnter=()=>{},onManholeSwallow=()=>{},onManholeComplete=()=>{},onMedkit=()=>false,onContact=()=>{},onSoccerHit=()=>{},canControlSoccer=()=>true,onSoccerKick=()=>{},onGlassStep=()=>{},onPlayerImpact=()=>{},onPlayerGlassStep=()=>{},onPlayerFlyHit=()=>{}}) {
+      Object.assign(this,{width,height,assets,explosions,ambient,getZombies,getVehicles,onZombieImpact,onExplosion,onBottleHit,onBottleBreak,onWaterBurst,onFlyHit,onSwarm,onBurnTick,onManholeEnter,onManholeSwallow,onManholeComplete,onMedkit,onContact,onSoccerHit,canControlSoccer,onSoccerKick,onGlassStep,onPlayerImpact,onPlayerGlassStep,onPlayerFlyHit});
       this.items=[];this.flies=[];this.flyFrames=null;this.burning=new Set();this.puffs=[];
     }
-    reset(roadTop,roadRows=5,{stageOne=false,stageTwo=false}={}) {
+    reset(roadTop,roadRows=5,{stageOne=false,stageTwo=false,placements:customPlacements=null}={}) {
       this.stageOne=stageOne;this.stageTwo=stageTwo;
       this.glassPatches=[];this.glassVariants=[];
       // The final 16px curb tile belongs to the exclusion zone as well.
@@ -43,7 +44,7 @@
       // Keep the requested props on the upper sidewalk in both road layouts.
       this.flies=[];this.burning=new Set();this.puffs=[];
       // Separated, jittered lanes, native sprite size and randomized angles.
-      const placements=stageTwo?Array.from({length:10},(_,i)=>[
+      const placements=customPlacements??(stageTwo?Array.from({length:10},(_,i)=>[
         'glassBottle',this.width/2+(i-4.5)*39+(Math.random()-.5)*18,
         roadTop+roadRows*8-26+Math.random()*61
       ]):stageOne?[
@@ -57,15 +58,18 @@
         ['soccerBall',248,roadTop-35],
         // The only roadway fixture is centered on the middle tile.
         ['manhole',336,roadTop+(Math.floor(roadRows/2)+.5)*16+this.assets.manhole.h/2]
-      ];
-      this.items=placements.map(([kind,x,y],i)=>{
+      ]);
+      this.items=placements.map(([kind,x,y,angle],i)=>{
         const source=SPECS[kind],asset=this.assets[kind];
         const spec=source;
         const p={id:'prop-'+i,kind,x,y,vx:0,vy:0,destroyed:false,asset,spec,
-          width:asset.w,height:asset.h,angle:stageTwo?Math.random()*Math.PI*2:0,launched:false,activeFall:null,readyAt:0,hitTimes:new WeakMap(),impacts:0};
+          width:asset.w,height:asset.h,angle:angle??(stageTwo?Math.random()*Math.PI*2:0),launched:false,activeFall:null,readyAt:0,hitTimes:new WeakMap(),impacts:0};
         this.clampProp(p);
         return p;
       });
+      // All stationary fixtures exist before resolving initial prop placement;
+      // placement order must not let an object cover a later manhole.
+      for(const p of this.items)this.settlePropOutsideManholes(p);
     }
     footprint(p,x=p.x,y=p.y) {
       return {left:x-p.spec.halfWidth,right:x+p.spec.halfWidth,top:y-p.spec.depth,bottom:y+1};
@@ -75,9 +79,9 @@
       return {left:x-p.width/2,right:x+p.width/2,top:y-p.height,bottom:y};
     }
     // Ordinary props cannot enter the curb or roadway. The manhole is a
-    // stationary road fixture; soccer has its own unrestricted rolling body.
+    // stationary road fixture; soccer, bottles and banana peels may cross.
     propAllowed(p,y,rotating=false){
-      if(p.spec.flush||p.spec.soccer||(this.stageTwo&&p.spec.bottle))return true;
+      if(p.spec.flush||p.spec.soccer||p.spec.bottle||p.spec.slip)return true;
       const extent=rotating?Math.hypot(p.width,p.height)/2-p.height/2:0;
       return y+1+extent<=this.propBoundary;
     }
@@ -102,12 +106,73 @@
       return {
         minX:left+half,maxX:right-half,
         minY:Math.max(p.height+overhang,top+p.spec.depth),
-        maxY:Math.min(bottom-Math.max(1,overhang),this.stageTwo&&p.spec.bottle?Infinity:this.propBoundary-1-overhang)
+        maxY:Math.min(bottom-Math.max(1,overhang),(p.spec.bottle||p.spec.slip)?Infinity:this.propBoundary-1-overhang)
       };
     }
-    positionAllowed(p,x,y){
+    // Covers are floor fixtures, not actor/car/projectile colliders. Reserve
+    // their entire visual footprint whether closed or open, at any map location.
+    manholeReservations(){
+      return this.items.filter(p=>p.spec.flush&&!p.destroyed).map(p=>this.visualBounds(p));
+    }
+    propPlacementBounds(p,x=p.x,y=p.y){
+      if(p.spec.bottle){
+        const r=Math.hypot(p.width,p.height)/2,cy=y-p.height/2;
+        return {left:x-r,right:x+r,top:cy-r,bottom:cy+r};
+      }
+      return this.visualBounds(p,x,y);
+    }
+    manholeOverlap(p,x=p.x,y=p.y){
+      return !p.spec.flush&&this.manholeReservations().some(box=>overlap(box,this.propPlacementBounds(p,x,y)));
+    }
+    positionAllowed(p,x,y,{moving=false}={}){
       const b=this.travelBounds(p),epsilon=1e-7;
-      return !b||(x>=b.minX-epsilon&&x<=b.maxX+epsilon&&y>=b.minY-epsilon&&y<=b.maxY+epsilon);
+      if(b&&(x<b.minX-epsilon||x>b.maxX+epsilon||y<b.minY-epsilon||y>b.maxY+epsilon))return false;
+      return moving||!this.manholeOverlap(p,x,y);
+    }
+    // Candidate anchors are the starting point and expanded obstacle edges.
+    // Searching their Cartesian product finds the closest legal free position,
+    // including between several adjacent covers and near world boundaries.
+    closestUncoveredAnchor(x,y,boxAt,bounds,reserved,other=[]){
+      const box=boxAt(x,y);
+      if(!reserved.some(b=>overlap(b,box)))return {x,y};
+      const obstacles=[...reserved,...other],gap=.01;
+      const xs=new Set([clamp(x,bounds.minX,bounds.maxX),bounds.minX,bounds.maxX]);
+      const ys=new Set([clamp(y,bounds.minY,bounds.maxY),bounds.minY,bounds.maxY]);
+      for(const b of obstacles){
+        xs.add(clamp(b.left-(box.right-x)-gap,bounds.minX,bounds.maxX));
+        xs.add(clamp(b.right-(box.left-x)+gap,bounds.minX,bounds.maxX));
+        ys.add(clamp(b.top-(box.bottom-y)-gap,bounds.minY,bounds.maxY));
+        ys.add(clamp(b.bottom-(box.top-y)+gap,bounds.minY,bounds.maxY));
+      }
+      let best=null,distance=Infinity;
+      for(const nx of xs)for(const ny of ys){
+        const d=(nx-x)**2+(ny-y)**2;
+        if(d>=distance)continue;
+        if(obstacles.some(b=>overlap(b,boxAt(nx,ny))))continue;
+        best={x:nx,y:ny};distance=d;
+      }
+      return best;
+    }
+    glassPlacementBounds(x,y){
+      const w=this.ambient.glassGround?.w||48,h=this.ambient.glassGround?.h||32;
+      return {left:x-w/2,right:x+w/2,top:y-h/2,bottom:y+h/2};
+    }
+    settlePropOutsideManholes(p,shattering=false){
+      if(p.spec.flush||p.destroyed)return false;
+      const reserved=this.manholeReservations();
+      if(!reserved.length)return false;
+      // At the second bottle impact, reserve enough space for the eventual
+      // glass patch too, so the shatter and hazard use the same centre.
+      const boxAt=shattering?
+        (x,y)=>this.glassPlacementBounds(x,y-p.height/2):
+        (x,y)=>this.propPlacementBounds(p,x,y);
+      if(!reserved.some(b=>overlap(b,boxAt(p.x,p.y))))return false;
+      const others=this.items.filter(o=>o!==p&&!o.spec.flush&&!o.destroyed&&!o.launched)
+        .map(o=>this.propPlacementBounds(o));
+      const place=this.closestUncoveredAnchor(p.x,p.y,boxAt,this.travelBounds(p),reserved,others);
+      if(!place)throw new Error('No legal placement outside manholes for '+p.kind);
+      p.x=place.x;p.y=place.y;
+      return true;
     }
     clampProp(p){
       const b=this.travelBounds(p);
@@ -139,49 +204,49 @@
     }
     kickSoccer(p,dx,dy,time){
       const length=Math.hypot(dx,dy);
-      if(!p?.spec.soccer||!length||time<(p.nextKick||0))return false;
+      if(!p?.spec.soccer||!this.canControlSoccer(p)||!length||time<(p.nextKick||0))return false;
       const nx=dx/length,ny=dy/length;
       p.vx=nx*SOCCER_SPEED;p.vy=ny*SOCCER_SPEED;p.nextKick=time+280;
       p.playerContactAfter=time+SOCCER_PICKUP_GRACE;
-      if(this.stageOne){
-        p.carrier=null;p.pickupAfter=time+SOCCER_PICKUP_GRACE;
-        p.kickHits=new Set();
-      }
+      p.carrier=null;p.pickupAfter=time+SOCCER_PICKUP_GRACE;
+      p.kickHits=new Set();
       this.squashSoccer(p,nx,ny,time);
       this.onSoccerKick(p,time,nx,ny);return true;
     }
+    soccerBall(){return this.items.find(o=>o.spec.soccer&&!o.destroyed)||null;}
+    carriedSoccer(player){const p=this.soccerBall();return p?.carrier===player?p:null;}
+    kickDistance(p,player){
+      const box=feet(player),c=this.soccerCenter(p);
+      return Math.hypot(c.x-clamp(c.x,box.left,box.right),c.y-clamp(c.y,box.top,box.bottom));
+    }
     nearSoccer(player){
-      const box=feet(player),p=this.items.find(o=>o.spec.soccer&&!o.destroyed);
-      if(!p)return null;
-      if(this.stageOne&&p.carrier===player)return p;
-      const c=this.soccerCenter(p);
-      return Math.hypot(c.x-clamp(c.x,box.left,box.right),c.y-clamp(c.y,box.top,box.bottom))<=this.soccerRadius(p)+SOCCER_REACH?p:null;
-    }
-    canKickSoccer(player,time){
-      const p=this.nearSoccer(player);
-      return !!p&&time>=(p.nextKick||0);
-    }
-    kickNearPlayer(player,aim,time){
-      const p=this.nearSoccer(player);
-      if(!p)return false;
-      const c=this.soccerCenter(p),facing={up:[0,-1],down:[0,1],left:[-1,0],right:[1,0]};
-      let [dx,dy]=aim?[aim.x-c.x,aim.y-c.y]:(facing[player.facing]||[0,-1]);
-      if(Math.hypot(dx,dy)<1)[dx,dy]=[c.x-player.x-16,c.y-player.y-29];
-      return this.kickSoccer(p,dx,dy,time);
+      const p=this.soccerBall();
+      if(!p||!this.canControlSoccer(p))return null;
+      return p.carrier===player||this.kickDistance(p,player)<=this.soccerRadius(p)+SOCCER_REACH?p:null;
     }
     nearBottle(player,time=Infinity){
-      if(!this.stageTwo)return null;
-      const box=feet(player);
       return this.items.filter(p=>glass(p)&&time>=(p.impactAfter??-Infinity)&&time>=(p.nextKick??-Infinity))
-        .map(p=>{const c=this.soccerCenter(p);return {p,d:Math.hypot(c.x-clamp(c.x,box.left,box.right),c.y-clamp(c.y,box.top,box.bottom))};})
+        .map(p=>({p,d:this.kickDistance(p,player)}))
         .filter(o=>o.d<=Math.hypot(o.p.width,o.p.height)/2+SOCCER_REACH)
         .sort((a,b)=>a.d-b.d)[0]?.p||null;
     }
-    nearKickable(player,time){return this.stageTwo?this.nearBottle(player,time):this.nearSoccer(player);}
-    canKick(player,time){return this.stageTwo?!!this.nearBottle(player,time):this.canKickSoccer(player,time);}
+    nearKickable(player,time){
+      const soccer=this.nearSoccer(player);
+      // A held ball always owns the kick. Otherwise choose the nearest ready
+      // prop; preserve the soccer cooldown attempt if it is the only target.
+      if(soccer?.carrier===player)return soccer;
+      const bottle=this.nearBottle(player,time);
+      if(!bottle)return soccer;
+      if(!soccer||time<(soccer.nextKick||0))return bottle;
+      return this.kickDistance(soccer,player)<=this.kickDistance(bottle,player)?soccer:bottle;
+    }
+    canKick(player,time){
+      const p=this.nearKickable(player,time);
+      return !!p&&time>=(p.nextKick||0);
+    }
     kickBottle(p,dx,dy,time){
       const length=Math.hypot(dx,dy);
-      if(!this.stageTwo||!glass(p)||!length||time<(p.impactAfter??-Infinity)||time<(p.nextKick??-Infinity))return false;
+      if(!glass(p)||!length||time<(p.impactAfter??-Infinity)||time<(p.nextKick??-Infinity))return false;
       const nx=dx/length,ny=dy/length;
       p.launched=true;p.vx=nx*BOTTLE_KICK_SPEED;p.vy=ny*BOTTLE_KICK_SPEED;
       p.nextKick=time+280;p.bump=null;
@@ -189,27 +254,24 @@
       this.onSoccerKick(p,time,nx,ny);
       return true;
     }
-    kickNearBottle(player,aim,time){
-      const p=this.nearBottle(player,time);if(!p)return false;
+    kickToward(p,player,aim,time){
+      if(!p)return false;
       const c=this.soccerCenter(p),facing={up:[0,-1],down:[0,1],left:[-1,0],right:[1,0]};
       let [dx,dy]=aim?[aim.x-c.x,aim.y-c.y]:(facing[player.facing]||[0,-1]);
       if(Math.hypot(dx,dy)<1)[dx,dy]=[c.x-player.x-16,c.y-player.y-29];
-      return this.kickBottle(p,dx,dy,time);
+      return p.spec.soccer?this.kickSoccer(p,dx,dy,time):this.kickBottle(p,dx,dy,time);
     }
-    soccerBlocksFoot(oldBox,target){
-      const p=this.items.find(o=>o.spec.soccer);
-      if(!p||Math.hypot(p.vx,p.vy)>35)return false;
-      const c=this.soccerCenter(p),r=this.soccerRadius(p);
-      const old=this.soccerContact(c.x,c.y,r,oldBox),next=this.soccerContact(c.x,c.y,r,target);
-      return !!next&&(!old||next.depth>old.depth+1e-6);
-    }
-    // Stage 1: actual foot contact grants possession until an intentional kick.
+    kickNearPlayer(player,aim,time){return this.kickToward(this.nearSoccer(player),player,aim,time);}
+    kickNearBottle(player,aim,time){return this.kickToward(this.nearBottle(player,time),player,aim,time);}
+    // Actual foot contact grants possession until an intentional kick or a physical obstruction.
     soccerFootTouches(p,box,x=this.soccerCenter(p).x,y=this.soccerCenter(p).y){
       const gap=Math.hypot(x-clamp(x,box.left,box.right),y-clamp(y,box.top,box.bottom));
       return gap<=this.soccerRadius(p)+.25;
     }
     captureSoccer(p,player,time,x=this.soccerCenter(p).x,y=this.soccerCenter(p).y){
-      if(!this.stageOne||!player||p.carrier||time<(p.pickupAfter||0)||Math.hypot(p.vx,p.vy)>=SOCCER_MIN_HIT_SPEED)return false;
+      // Permission belongs to the current mission; every capture path shares it.
+      // Free ball movement, damage, rebounds and the last launch remain unchanged.
+      if(!player||!this.canControlSoccer(p)||p.carrier||time<(p.pickupAfter||0)||Math.hypot(p.vx,p.vy)>=SOCCER_MIN_HIT_SPEED||this.manholeOverlap(p,x,y+p.height/2))return false;
       p.carrier=player;p.vx=p.vy=0;p.kickHits=null;
       const ox=x-player.x-16,oy=y-player.y-29;
       p.carryDirection=CARRY_DIRECTIONS.includes(player.facing)?player.facing:carryDirection(ox,oy);
@@ -217,11 +279,24 @@
       p.x=x;p.y=y+p.height/2;
       return true;
     }
-    followCarriedSoccer(p,dt){
+    releaseCarriedSoccer(p,time){
+      p.carrier=null;p.pickupAfter=time+SOCCER_PICKUP_GRACE;p.kickHits=null;
+      p.vx=p.vy=0;
+      this.settlePropOutsideManholes(p);
+    }
+    followCarriedSoccer(p,dt,time){
       const player=p.carrier,box=feet(player),fx=player.x+16,fy=player.y+29;
       const r=this.soccerRadius(p),b=this.travelBounds(p);
       const minY=b.minY-p.height/2,maxY=b.maxY-p.height/2;
       const clearance=r+.6;
+      const reserved=this.manholeReservations();
+      const blockers=this.items.filter(o=>o!==p&&(solid(o)||glass(o))).map(o=>this.footprint(o)).concat(reserved);
+      // A carried ball may not stop over a cover; the player is still free
+      // to cross, with the existing silent drop if a reachable offset fails.
+      const blocked=(x,y)=>blockers.some(b=>this.soccerContact(x,y,r,b))||
+        reserved.some(b=>overlap(b,this.propPlacementBounds(p,x,y+p.height/2)));
+      const old=this.soccerCenter(p);
+      p.carryPreviousCenter=old;
       // The front/side ball center overlaps the lower body in this top-down
       // projection, instead of sitting a full ball diameter below the shoes.
       // Up-facing dribble remains slightly ahead and behind the player's sprite.
@@ -231,6 +306,7 @@
       const targetFor=dir=>{
         const [dx,dy]=offsets[dir];
         const x=clamp(fx+dx,b.minX,b.maxX),y=clamp(fy+dy,minY,maxY);
+        if(blocked(x,y))return null;
         const gap=Math.hypot(x-clamp(x,box.left,box.right),y-clamp(y,box.top,box.bottom));
         // The held front ball deliberately overlaps the projected shoe/body.
         // It is non-colliding only while owned, and stays inside travel bounds.
@@ -249,20 +325,44 @@
       const sides=[targetFor(sideA),targetFor(sideB)].filter(Boolean)
         .sort((a,b)=>Math.hypot(a.x-oldX,a.y-oldY)-Math.hypot(b.x-oldX,b.y-oldY));
       const target=targetFor(direction)||sides[0]||targetFor(opposite);
-      if(!target)return;
+      if(!target&&!blockers.length)return;
       // A very short straight foot-to-foot transfer, not an angular sweep.
       // The controlled ball can brush the shoe on reversal; it never collides
       // with the actor or harms enemies while held.
-      const vx=target.x-oldX,vy=target.y-oldY,distance=Math.hypot(vx,vy);
-      const t=distance>0?Math.min(1,SOCCER_CARRY_SLIDE*dt/distance):1;
-      const x=clamp(fx+oldX+vx*t,b.minX,b.maxX);
-      const y=clamp(fy+oldY+vy*t,minY,maxY);
-      const old=this.soccerCenter(p),dx=x-old.x,dy=y-old.y;
+      let x=old.x,y=old.y;
+      if(target){
+        const vx=target.x-oldX,vy=target.y-oldY,distance=Math.hypot(vx,vy);
+        const t=distance>0?Math.min(1,SOCCER_CARRY_SLIDE*dt/distance):1;
+        x=clamp(fx+oldX+vx*t,b.minX,b.maxX);
+        y=clamp(fy+oldY+vy*t,minY,maxY);
+      }
+      if(blockers.length){
+        // Mixed scenes: a pushed solid prop may move into the old center.
+        // Separate silently, then sweep the desired dribble movement so it
+        // cannot tunnel through the object. No damage from carrying.
+        let sx=old.x,sy=old.y;
+        for(let i=0;i<blockers.length*2;i++){
+          const hit=blockers.map(o=>this.soccerContact(sx,sy,r,o)).find(Boolean);
+          if(!hit)break;
+          sx=clamp(sx+hit.nx*(hit.depth+.01),b.minX,b.maxX);
+          sy=clamp(sy+hit.ny*(hit.depth+.01),minY,maxY);
+        }
+        const mx=x-sx,my=y-sy,steps=Math.max(1,Math.ceil(Math.hypot(mx,my)/1.5));
+        x=sx;y=sy;
+        for(let i=1;i<=steps;i++){
+          const nx=sx+mx*i/steps,ny=sy+my*i/steps;
+          if(blocked(nx,ny))break;
+          x=nx;y=ny;
+        }
+      }
+      const dx=x-old.x,dy=y-old.y;
       p.x=x;p.y=y+p.height/2;
       p.carryOffsetX=x-fx;p.carryOffsetY=y-fy;
       const roll=Math.abs(dx)>=Math.abs(dy)?Math.sign(dx):Math.sign(dy);
       p.angle=(p.angle+Math.hypot(dx,dy)/r*roll)%(Math.PI*2);
       p.vx=p.vy=0;
+      const gap=Math.hypot(x-clamp(x,box.left,box.right),y-clamp(y,box.top,box.bottom));
+      if(blockers.length&&(blocked(x,y)||gap>r+SOCCER_REACH))this.releaseCarriedSoccer(p,time);
     }
     // Resolve circle vs. rectangle and obtain the outward surface normal.
     soccerContact(x,y,r,box){
@@ -274,14 +374,59 @@
       sides.sort((a,b)=>a[0]-b[0]);
       return {nx:sides[0][1],ny:sides[0][2],depth:r+sides[0][0]};
     }
-    updateSoccer(time,dt,player=null){
-      const p=this.items.find(o=>o.spec.soccer);
-      if(!p||dt<=0)return;
-      if(this.stageOne){
-        if(p.carrier){this.followCarriedSoccer(p,dt);return;}
-        if(player&&this.soccerFootTouches(p,feet(player))&&this.captureSoccer(p,player,time)){
-          this.followCarriedSoccer(p,dt);return;
+    reflectSoccer(p,hit,vx,vy,restitution,time){
+      const relative=(p.vx-vx)*hit.nx+(p.vy-vy)*hit.ny;
+      if(relative>=0)return false;
+      if(-relative>45)this.squashSoccer(p,hit.nx,hit.ny,time);
+      p.vx-=(1+restitution)*relative*hit.nx;p.vy-=(1+restitution)*relative*hit.ny;
+      return true;
+    }
+    // The carried position is updated before mission checks just as in Stage 1.
+    // After traffic moves, sweep car and ball together once; a car can knock
+    // the ball free without spawning a second soccer/contact event.
+    updateCarriedSoccerTraffic(time,dt){
+      const p=this.soccerBall();
+      if(!p?.carrier||dt<=0)return;
+      const c=this.soccerCenter(p),prev=p.carryPreviousCenter||c,r=this.soccerRadius(p);
+      const vehicles=this.getVehicles(time);
+      if(!vehicles.length){p.carryPreviousCenter=c;return;}
+      const dx=c.x-prev.x,dy=c.y-prev.y;
+      const steps=Math.max(1,Math.ceil(Math.max(Math.hypot(dx,dy),...vehicles.map(v=>Math.abs(v.dx||0)))/1.5));
+      for(let i=0;i<=steps;i++){
+        const t=i/steps,x=prev.x+dx*t,y=prev.y+dy*t;
+        for(const v of vehicles){
+          const carDx=v.dx||0,offset=carDx*(t-1);
+          const hit=this.soccerContact(x,y,r,{...v,left:v.left+offset,right:v.right+offset});
+          if(!hit)continue;
+          this.releaseCarriedSoccer(p,time);
+          p.vx=dx/dt;p.vy=dy/dt;
+          const bounced=this.reflectSoccer(p,hit,carDx/dt,0,.78,time);
+          // Do not continue as a walking attack if an overlapping car is
+          // already separating; only a physical rebound releases momentum.
+          if(!bounced)p.vx=p.vy=0;
+          p.x=x+hit.nx*(hit.depth+.01);p.y=y+hit.ny*(hit.depth+.01)+p.height/2;
+          // Move out of any remaining overlap at the car's final position.
+          if(this.soccerContact(p.x,p.y-p.height/2,r,v)){
+            if(hit.nx<0)p.x=v.left-r-.01;
+            else if(hit.nx>0)p.x=v.right+r+.01;
+            else if(hit.ny<0)p.y=v.top-r-.01+p.height/2;
+            else p.y=v.bottom+r+.01+p.height/2;
+          }
+          this.clampProp(p);
+          const len=Math.hypot(p.vx,p.vy);
+          if(len>480){p.vx*=480/len;p.vy*=480/len;}
+          if(bounced)this.emitContact(p,v.id??v,x-hit.nx*r,y-hit.ny*r,time,'car',140);
+          return;
         }
+      }
+      p.carryPreviousCenter=c;
+    }
+    updateSoccer(time,dt,player=null){
+      const p=this.soccerBall();
+      if(!p||dt<=0)return;
+      if(p.carrier){this.followCarriedSoccer(p,dt,time);return;}
+      if(player&&this.soccerFootTouches(p,feet(player))&&this.captureSoccer(p,player,time)){
+        this.followCarriedSoccer(p,dt,time);return;
       }
       const r=this.soccerRadius(p),c=this.soccerCenter(p),b=this.travelBounds(p);
       const minY=b.minY-p.height/2,maxY=b.maxY-p.height/2;
@@ -298,19 +443,13 @@
       });
       const bounce=(hit,vx=0,vy=0,restitution=.65)=>{
         x+=hit.nx*(hit.depth+.01);y+=hit.ny*(hit.depth+.01);
-        const relative=(p.vx-vx)*hit.nx+(p.vy-vy)*hit.ny;
-        if(relative<0){
-          if(-relative>45)this.squashSoccer(p,hit.nx,hit.ny,time);
-          p.vx-=(1+restitution)*relative*hit.nx;p.vy-=(1+restitution)*relative*hit.ny;
-          return true;
-        }
-        return false;
+        return this.reflectSoccer(p,hit,vx,vy,restitution,time);
       };
       for(let i=0;i<steps;i++){
         const oldX=x,oldY=y;
         x+=p.vx*step;y+=p.vy*step;
-        if(this.stageOne&&player&&this.soccerFootTouches(p,feet(player),x,y)&&this.captureSoccer(p,player,time,x,y)){
-          this.followCarriedSoccer(p,dt);return;
+        if(player&&this.soccerFootTouches(p,feet(player),x,y)&&this.captureSoccer(p,player,time,x,y)){
+          this.followCarriedSoccer(p,dt,time);return;
         }
         // A released fast ball is a genuine collision, not an auto-pickup.
         // The brief kick grace prevents the player's own launch from hitting them.
@@ -320,7 +459,7 @@
             {left:player.x+7,right:player.x+25,top:player.y+20,bottom:player.y+33});
           if(hit){
             const vx=p.vx,vy=p.vy;
-            if(bounce(hit,0,0,this.stageOne?.5:.64)&&time-(p.hitTimes.get(player)??-Infinity)>=SOCCER_HIT_COOLDOWN){
+            if(bounce(hit,0,0,.5)&&time-(p.hitTimes.get(player)??-Infinity)>=SOCCER_HIT_COOLDOWN){
               p.hitTimes.set(player,time);this.onPlayerImpact(vx/incoming,vy/incoming,time,x-hit.nx*r,y-hit.ny*r);
             }
           }
@@ -344,13 +483,13 @@
           const hit=this.soccerContact(x,y,r,{left:zx+7,right:zx+25,top,bottom:zy+33});
           if(!hit)continue;
           const vx=p.vx,vy=p.vy;
-          const bounced=bounce(hit,0,0,this.stageOne?1:.64);
-          if(bounced&&this.stageOne){p.vx*=.5;p.vy*=.5;}
+          const bounced=bounce(hit,0,0,1);
+          if(bounced){p.vx*=.5;p.vy*=.5;}
           if(bounced&&incoming>=SOCCER_MIN_HIT_SPEED&&
              time-(p.hitTimes.get(z)??-Infinity)>=SOCCER_HIT_COOLDOWN){
             p.hitTimes.set(z,time);
-            const ricochet=!!(this.stageOne&&p.kickHits?.size&&!p.kickHits.has(z));
-            if(this.stageOne&&p.kickHits)p.kickHits.add(z);
+            const ricochet=!!(p.kickHits?.size&&!p.kickHits.has(z));
+            if(p.kickHits)p.kickHits.add(z);
             this.onSoccerHit(z,p,SOCCER_DAMAGE,vx/incoming,vy/incoming,time,x-hit.nx*r,y-hit.ny*r,ricochet);
           }
         }
@@ -376,7 +515,10 @@
       }
       p.x=x;p.y=y+p.height/2;
       const drag=Math.exp(-1.05*dt);p.vx*=drag;p.vy*=drag;
-      if(Math.hypot(p.vx,p.vy)<7){p.vx=p.vy=0;if(this.stageOne)p.kickHits=null;}
+      if(Math.hypot(p.vx,p.vy)<7){
+        p.vx=p.vy=0;p.kickHits=null;
+        this.settlePropOutsideManholes(p);
+      }
     }
     actorBlocked(x,y) {
       const box=feet({x,y});
@@ -392,7 +534,7 @@
     moveBody(actor,dx,dy,{push=false,time=0,dt=0,minY=-32,maxY=this.height}={}) {
       const oldX=actor.x,oldY=actor.y,steps=Math.max(1,Math.ceil(Math.max(Math.abs(dx),Math.abs(dy))/2));
       const stepX=dx/steps,stepY=dy/steps;
-      const carryBall=this.stageOne&&push?this.items.find(o=>o.spec.soccer&&!o.destroyed):null;
+      const carryBall=push?this.soccerBall():null;
       const axis=(sx,sy)=>{
         const nx=clamp(actor.x+sx,0,this.width-ACTOR_SIZE),ny=clamp(actor.y+sy,minY,maxY);
         const ax=nx-actor.x,ay=ny-actor.y;
@@ -400,31 +542,24 @@
         const target=feet(actor,nx,ny);
         if(push){
           this.collectMedkit(target,time);
-          if(carryBall&&!carryBall.carrier&&this.soccerFootTouches(carryBall,target)){
-            this.captureSoccer(carryBall,actor,time);
-          }
-          if(!carryBall?.carrier&&this.soccerBlocksFoot(feet(actor),target)){
-            if(!this.stageOne)return;
-            // During the brief post-kick grace, walking may pass the ball
-            // without immediately catching the just-launched shot.
-          }
           // The peel stays a non-solid zombie trap, but the player can move it.
           for(const p of this.items)if(p.spec.slip&&!p.destroyed&&overlap(target,this.footprint(p))){
             const cx=(target.left+target.right)/2,cy=(target.top+target.bottom)/2;
             if((p.x-cx)*ax+(p.y-p.spec.depth/2-cy)*ay>=0)this.moveProp(p,ax,ay,time);
           }
         }
-        const blockers=this.items.filter(p=>solid(p)&&!(this.stageTwo&&p.spec.bottle&&!push)&&overlap(target,this.footprint(p)));
+        const blockers=this.items.filter(p=>solid(p)&&!(p.spec.bottle&&!push)&&overlap(target,this.footprint(p)));
         if(blockers.length){
           if(!push||blockers.length!==1)return;
           const p=blockers[0];
-          if(p.spec.bottle&&!this.stageTwo){
-            this.launchBottle(p,dx,dy,time);
-          }else{
-            if(!this.moveProp(p,ax,ay,time))return;
-            if(overlap(target,this.footprint(p)))return;
-          }
+          if(!this.moveProp(p,ax,ay,time))return;
+          if(overlap(target,this.footprint(p)))return;
         }
+        // Only a permitted movement step grants foot contact (no pickup
+        // through a solid obstruction). Keep the original carry offset math.
+        if(carryBall&&!carryBall.carrier&&this.soccerFootTouches(carryBall,target))
+          this.captureSoccer(carryBall,actor,time);
+        // During the post-kick grace a player may pass the ball without recapture.
         actor.x=nx;actor.y=ny;
       };
       for(let i=0;i<steps;i++){axis(stepX,0);axis(0,stepY);}
@@ -438,6 +573,10 @@
       if(!solid(p)&&!(p.spec.slip&&!p.destroyed))return false;
       const x=p.x+dx,y=p.y+dy;
       if(!this.positionAllowed(p,x,y))return false;
+      // Normal player movement is already <=2px per axis. Direct larger
+      // pushes also must not tunnel a resting prop through a reserved cover.
+      const steps=Math.ceil(Math.max(Math.abs(dx),Math.abs(dy))/2);
+      for(let i=1;i<steps;i++)if(this.manholeOverlap(p,p.x+dx*i/steps,p.y+dy*i/steps))return false;
       const target=this.footprint(p,x,y);
       if(this.items.some(o=>o!==p&&solid(o)&&overlap(target,this.footprint(o))))return false;
       // A pushed/rolling prop cannot clip through a zombie, and transfers a
@@ -453,35 +592,37 @@
       p.x=x;p.y=y;
       return true;
     }
-    launchBottle(p,dx,dy,time=0){
-      const length=Math.hypot(dx,dy);
-      if(!glass(p)||p.launched||!length)return false;
-      this.clampProp(p);
-      p.launched=true;p.vx=dx/length*166;p.vy=dy/length*166;
-      p.playerContactAfter=time+SOCCER_PICKUP_GRACE;
-      return true;
-    }
     breakBottle(p,time){
       if(!glass(p))return false;
       this.clampProp(p);
+      this.settlePropOutsideManholes(p,true);
       p.launched=false;p.vx=p.vy=0;p.breaking={start:time,angle:p.angle};
       return true;
     }
     // The first distinct impact stops and hops; the second shatters.
-    stageTwoImpact(p,time){
+    impactBottle(p,time){
       if(!glass(p)||time<(p.impactAfter??-Infinity))return false;
       p.impacts++;
       if(p.impacts>=2)return this.breakBottle(p,time);
       p.launched=false;p.vx=p.vy=0;p.bump={start:time,angle:p.angle};
+      this.settlePropOutsideManholes(p);
       p.impactAfter=time+BOTTLE_BUMP_MS;
       return true;
     }
     addGlassPatch(p,time){
+      return this.addGlassPatchAt(p.x,p.y-p.height/2,time);
+    }
+    addGlassPatchAt(x,y,time){
+      const w=this.ambient.glassGround?.w||48,h=this.ambient.glassGround?.h||32;
+      const bounds={minX:w/2,maxX:this.width-w/2,minY:h/2,maxY:this.height-h/2};
+      const place=this.closestUncoveredAnchor(x,y,(nx,ny)=>this.glassPlacementBounds(nx,ny),bounds,this.manholeReservations());
+      if(!place)throw new Error('No legal glass patch placement outside manholes');
+      x=place.x;y=place.y;
       const count=this.ambient.glassGround?.variants||12;
       if(!this.glassVariants.length)this.glassVariants=Array.from({length:count},(_,i)=>i);
       const pick=Math.floor(Math.random()*this.glassVariants.length);
       const variant=this.glassVariants.splice(pick,1)[0];
-      this.glassPatches.push({x:p.x,y:p.y-p.height/2,variant,phase:Math.random()*1800,start:time});
+      this.glassPatches.push({x,y,variant,phase:Math.random()*1800,start:time});
     }
     glassPatchAt(x,y,prev){
       return this.glassPatches.find(p=>{
@@ -492,7 +633,7 @@
       });
     }
     updateGlass(time,player=null,previousPlayer=null){
-      if(!this.stageTwo)return;
+      if(!this.glassPatches.length)return;
       if(player){
         const x=player.x+16,y=player.y+29;
         const patch=this.glassPatchAt(x,y,previousPlayer||{x,y});
@@ -524,16 +665,18 @@
       const walkPose=air>0&&air<.86?(hop.leftFoot?2:6):0;
       return {offsetY:lift?-lift:0,offsetX:0,rotation:0,walkPose};
     }
-    updateStageTwoBottles(time,dt,player=null){
+    updateBottles(time,dt,player=null){
+      if(!this.items.some(glass))return;
       const vehicles=this.getVehicles(time);
       for(const p of this.items){
         if(!glass(p))continue;
         if(p.bump&&time>=p.bump.start+BOTTLE_BUMP_MS)p.bump=null;
         if(!p.launched){
+          this.settlePropOutsideManholes(p);
           const box=this.visualBounds(p);
           const contacts=vehicles.filter(v=>overlap(box,{...v,left:Math.min(v.left,v.left-(v.dx||0)),right:Math.max(v.right,v.right-(v.dx||0))}));
           const current=new Set(contacts.map(v=>v.id??v));
-          if(contacts.some(v=>!p.carContacts?.has(v.id??v))&&this.stageTwoImpact(p,time))
+          if(contacts.some(v=>!p.carContacts?.has(v.id??v))&&this.impactBottle(p,time))
             this.onContact(p.x,p.y-p.height/2,time,'car');
           p.carContacts=current;continue;
         }
@@ -548,14 +691,14 @@
             {left:player.x+7,right:player.x+25,top:player.y+20,bottom:player.y+33});
           const obstacle=this.items.find(o=>o!==p&&(solid(o)||glass(o))&&overlap(area,this.footprint(o)));
           const cars=vehicles.filter(v=>{const offset=(v.dx||0)*((i+1)/steps-1);return overlap(visual,{...v,left:v.left+offset,right:v.right+offset});});
-          const wall=!this.positionAllowed(p,x,y);
+          const wall=!this.positionAllowed(p,x,y,{moving:true});
           if(wall||obstacle||cars.length||enemy||playerHit){
             const enemyHit=enemy&&speed>=SOCCER_MIN_HIT_SPEED;
             if(enemyHit)this.onBottleHit(enemy,p,p.vx/speed,p.vy/speed,time,x,y-p.height/2);
             else if(playerHit)this.onPlayerImpact(p.vx/speed,p.vy/speed,time,x,y-p.height/2);
-            const otherHit=obstacle&&glass(obstacle)&&this.stageTwoImpact(obstacle,time);
+            const otherHit=obstacle&&glass(obstacle)&&this.impactBottle(obstacle,time);
             if(cars.length)p.carContacts=new Set(cars.map(v=>v.id??v));
-            const ownHit=this.stageTwoImpact(p,time);
+            const ownHit=this.impactBottle(p,time);
             // A bottle pair consumes durability on both sides but is one
             // contact. Enemy injury owns its contact FX, not the bottle.
             if(!enemy&&!playerHit&&(ownHit||otherHit))this.onContact(x,y-p.height/2,time,wall?'wall':cars.length?'car':'prop');
@@ -564,14 +707,14 @@
           p.x=x;p.y=y;p.angle=(p.angle+Math.hypot(sx,sy)*.19*(p.vx<0?-1:1))%(Math.PI*2);
         }
         const drag=Math.exp(-1.05*dt);p.vx*=drag;p.vy*=drag;
-        if(Math.hypot(p.vx,p.vy)<13){p.vx=p.vy=0;p.launched=false;}
+        if(Math.hypot(p.vx,p.vy)<13){p.vx=p.vy=0;p.launched=false;this.settlePropOutsideManholes(p);}
       }
     }
     updateBreaking(time){
       for(const p of this.items){
         if(p.destroyed||!p.breaking||time-p.breaking.start<BOTTLE_SPIN_MS)continue;
         p.destroyed=true;
-        if(this.stageTwo)this.addGlassPatch(p,time);
+        this.addGlassPatch(p,time);
         this.onBottleBreak(p,this.ambient.bottleShatter,time);
       }
     }
@@ -632,37 +775,12 @@
       this.updateBlue(time);
       this.updateBreaking(time);
       this.puffs=this.puffs.filter(f=>time-f.start<700);
-      if(this.stageTwo){this.updateStageTwoBottles(time,dt,player);return;}
-      for(const p of this.items){
-        if(!glass(p)||!p.launched)continue;
-        const dx=p.vx*dt,dy=p.vy*dt,steps=Math.max(1,Math.ceil(Math.max(Math.abs(dx),Math.abs(dy))/1.5));
-        const speed=Math.hypot(p.vx,p.vy),vehicles=this.getVehicles(time);
-        for(let i=0;i<steps;i++){
-          const sx=dx/steps,sy=dy/steps,x=p.x+sx,y=p.y+sy;
-          const area=this.footprint(p,x,y),visual=this.visualBounds(p,x,y);
-          const enemy=this.getZombies().find(z=>z.hp>0&&!z.escaped&&overlap(area,feet(z)));
-          const playerHit=!enemy&&player&&speed>=SOCCER_MIN_HIT_SPEED&&time>=(p.playerContactAfter??-Infinity)&&overlap(visual,
-            {left:player.x+7,right:player.x+25,top:player.y+20,bottom:player.y+33});
-          const obstacle=this.items.some(o=>o!==p&&solid(o)&&overlap(area,this.footprint(o)));
-          const car=vehicles.some(v=>overlap(visual,v));
-          const wall=!this.positionAllowed(p,x,y);
-          if(wall||obstacle||car||enemy||playerHit){
-            if(!wall){p.x=x;p.y=y;}
-            if(enemy)this.onBottleHit(enemy,p,p.vx/speed,p.vy/speed,time,p.x,p.y-p.height/2);
-            else if(playerHit)this.onPlayerImpact(p.vx/speed,p.vy/speed,time,p.x,p.y-p.height/2);
-            else this.onContact(x,y-p.height/2,time,wall?'wall':car?'car':'prop');
-            this.breakBottle(p,time);break;
-          }
-          p.x=x;p.y=y;p.angle=(p.angle+Math.hypot(sx,sy)*.145)%(Math.PI*2);
-        }
-        if(p.destroyed)continue;
-        const drag=Math.exp(-1.18*dt);p.vx*=drag;p.vy*=drag;
-        if(Math.hypot(p.vx,p.vy)<13){p.vx=p.vy=0;p.launched=false;}
-      }
+      this.updateBottles(time,dt,player);
     }
     updateManhole(time){
-      const hole=this.items.find(p=>p.kind==='manhole');
-      if(!hole)return;
+      for(const hole of this.items)if(hole.spec.flush&&!hole.destroyed)this.updateOneManhole(hole,time);
+    }
+    updateOneManhole(hole,time){
       if(hole.activeFall){
         const z=hole.activeFall;
         if(!z.manholeFall.swallowed&&time-z.manholeFall.start>=z.manholeFall.duration*.8){
@@ -701,7 +819,7 @@
     }
     hit(p,time) {
       if(p.destroyed)return false;
-      if(p.spec.bottle)return this.stageTwo?this.stageTwoImpact(p,time):this.breakBottle(p,time);
+      if(p.spec.bottle)return this.impactBottle(p,time);
       if(p.spec.waterRadius){
         p.destroyed=true;
         this.onWaterBurst(p,this.ambient[p.spec.waterFx],time);
@@ -769,24 +887,88 @@
         return c;
       });
     }
-    // Banana peel has zero damage. Once a foot is on it, walking advances
-    // only the sprite animation until an outside impulse actually moves it off.
-    trapBanana(z){
-      if(z.hp<=0||z.escaped||z.manholeFall){delete z.slipOn;return false;}
-      const peel=this.items.find(p=>p.spec.slip&&!p.destroyed);
-      if(!peel){delete z.slipOn;return false;}
-      const cx=peel.x,cy=peel.y-peel.height/2,rx=Math.max(4,peel.width/2+1),ry=Math.max(4,peel.height/2+1);
-      const inside=((z.x+16-cx)/rx)**2+((z.y+29-cy)/ry)**2<=1;
-      if(!inside){delete z.slipOn;return false;}
-      z.slipOn=peel.id;
+    // Swept foot-centre vs. every peel, including during a lateral slide.
+    // The contact parameter identifies the first peel along the actual path.
+    bananaContact(peel,from,to){
+      // The feet must arrive at the visible centre of the peel, not the
+      // outside of its sprite. Keep the y band narrow for downward walking.
+      const cx=peel.x,cy=peel.y-peel.height/2,rx=Math.max(3,peel.width/2-1),ry=Math.max(2,peel.height/2-4.5);
+      const ax=(from.x-cx)/rx,ay=(from.y-cy)/ry,dx=(to.x-from.x)/rx,dy=(to.y-from.y)/ry;
+      const c=ax*ax+ay*ay-1;
+      if(c<=0)return 0;
+      const a=dx*dx+dy*dy,b=2*(ax*dx+ay*dy);
+      if(a<=1e-12)return null;
+      const disc=b*b-4*a*c;
+      if(disc<0)return null;
+      const t=(-b-Math.sqrt(disc))/(2*a);
+      return t>=0&&t<=1?t:null;
+    }
+    bananaFoot(z){return {x:z.x+16,y:z.y+29};}
+    finishBananaSlip(z){
+      if(z.bananaSlip)z.bananaRearm=z.bananaSlip.seen;
+      delete z.bananaSlip;
+    }
+    triggerBanana(z,from=this.bananaFoot(z),to=this.bananaFoot(z)){
+      if(z.hp<=0||z.escaped||z.manholeFall){this.finishBananaSlip(z);return false;}
+      const peels=this.items.filter(p=>p.spec.slip&&!p.destroyed);
+      if(!peels.length){this.finishBananaSlip(z);delete z.bananaRearm;return false;}
+      const slip=z.bananaSlip,blocked=slip?.seen||z.bananaRearm;
+      let hit=null,first=Infinity;
+      for(const p of peels){
+        if(blocked?.has(p.id))continue;
+        const t=this.bananaContact(p,from,to);
+        if(t!==null&&t<first){hit=p;first=t;}
+      }
+      // After a chain, a peel can rearm only once the feet have left it.
+      if(!slip&&z.bananaRearm){
+        for(const id of z.bananaRearm){
+          const p=peels.find(p=>p.id===id);
+          if(!p||this.bananaContact(p,to,to)===null)z.bananaRearm.delete(id);
+        }
+        if(!z.bananaRearm.size)delete z.bananaRearm;
+      }
+      if(!hit)return false;
+      const seen=slip?.seen||new Set();
+      seen.add(hit.id);
+      // Choose left/right once, at random, only on initial contact.
+      // Consecutive distinct peels reverse the slide and renew its distance/time.
+      z.bananaSlip={direction:slip?-slip.direction:(Math.random()<.5?-1:1),seen,
+        age:0,wobble:slip?0:BANANA_WOBBLE_MS};
+      z.edgeAttack=null;
       return true;
     }
-    // Procedural arm-flailing wobble around the feet; null when not slipping.
+    updateBananaSlip(z,time,delta){
+      if(!z.bananaSlip&&!this.triggerBanana(z))return false;
+      const slip=z.bananaSlip;
+      if(!slip)return false;
+      if(slip.age<slip.wobble)z.walkDistance=(z.walkDistance||0)+(z.type?.speed||5)*3*Math.min(delta,slip.wobble-slip.age)/1000;
+      const oldProgress=clamp((slip.age-slip.wobble)/BANANA_SLIDE_MS,0,1);
+      slip.age=Math.min(slip.wobble+BANANA_SLIDE_MS,slip.age+delta);
+      const progress=clamp((slip.age-slip.wobble)/BANANA_SLIDE_MS,0,1);
+      const ease=t=>1-(1-t)**2;
+      const dx=slip.direction*BANANA_SLIDE_DISTANCE*(ease(progress)-ease(oldProgress));
+      if(Math.abs(dx)>1e-8){
+        const from=this.bananaFoot(z);
+        const moved=this.moveBody(z,dx,0,{time,minY:z.y,maxY:z.y});
+        const to=this.bananaFoot(z);
+        if(this.triggerBanana(z,from,to))return true;
+        // A wall/solid obstacle stops the slide, rather than clipping/reversing.
+        if(Math.abs(moved.dx)<Math.abs(dx)-1e-7){this.finishBananaSlip(z);return true;}
+      }
+      if(progress>=1)this.finishBananaSlip(z);
+      return true;
+    }
+    // Keep the familiar wobble only at first contact; lean during the glide.
     flail(z,time){
-      if(!z.slipOn||z.hp<=0||z.escaped||z.knockback)return null;
-      const t=time+(z.index||0)*97;
-      return {rotation:Math.round((Math.sin(t/72)*.34+Math.sin(t/139)*.12)*14)/14,
-        offsetX:Math.round(Math.sin(t/91)*2),offsetY:-Math.round(Math.abs(Math.sin(t/108))*3)};
+      const slip=z.bananaSlip;
+      if(!slip||z.hp<=0||z.escaped||z.knockback)return null;
+      if(slip.age<slip.wobble){
+        const t=slip.age+(z.index||0)*97;
+        return {rotation:Math.round((Math.sin(t/72)*.34+Math.sin(t/139)*.12)*14)/14,
+          offsetX:Math.round(Math.sin(t/91)*2),offsetY:-Math.round(Math.abs(Math.sin(t/108))*3)};
+      }
+      const progress=clamp((slip.age-slip.wobble)/BANANA_SLIDE_MS,0,1);
+      return {rotation:slip.direction*.18*(1-progress),offsetX:0,offsetY:0};
     }
     submitFrame(renderer,id,frame,x,y){
       const asset=this.ambient[id];
@@ -801,12 +983,10 @@
     }
     spinProgress(p,time){return clamp((time-p.breaking.start)/BOTTLE_SPIN_MS,0,1);}
     submit(renderer,time=0) {
-      if(this.stageTwo){
-        const asset=this.ambient.glassGround;
-        if(asset)for(const patch of this.glassPatches){
-          const frame=Math.floor((time-patch.start+patch.phase)*asset.fps/1000)%asset.loopFrames;
-          this.submitFrame(renderer,'glassGround',patch.variant*asset.loopFrames+frame,patch.x,patch.y);
-        }
+      const glassGround=this.ambient.glassGround;
+      if(glassGround)for(const patch of this.glassPatches){
+        const frame=Math.floor((time-patch.start+patch.phase)*glassGround.fps/1000)%glassGround.loopFrames;
+        this.submitFrame(renderer,'glassGround',patch.variant*glassGround.loopFrames+frame,patch.x,patch.y);
       }
       if(this.flies.length){
         if(!this.flyFrames)this.flyFrames=this.createFlyFrames();
@@ -830,7 +1010,7 @@
         else if(time<(z.sootUntil||0))this.submitLoop(renderer,'sootSmoke',head.x,head.y,loop);
       }
       for(const z of this.getZombies()){
-        if(z.hp>0&&z.slipOn&&this.flail(z,time))this.submitLoop(renderer,'bananaFlail',z.x+16,z.y+29,time);
+        if(z.hp>0&&z.bananaSlip&&z.bananaSlip.age<z.bananaSlip.wobble&&this.flail(z,time))this.submitLoop(renderer,'bananaFlail',z.x+16,z.y+29,z.bananaSlip.age);
       }
       for(const p of this.items){
         if(p.destroyed)continue;
@@ -848,7 +1028,7 @@
             sortOrder:p.carrier&&p.carryDirection!=='up'?1:0});
           continue;
         }
-        renderer.submit({assetType:open?'manhole-open':p.spec.flush?'ground-prop':'interactive-prop',source:asset.image,
+        renderer.submit({assetType:open?'manhole-open':p.spec.flush?'ground-prop':p.spec.slip?'banana-peel':'interactive-prop',source:asset.image,
           x:p.x,y:p.spec.bottle?p.y-p.height/2:p.y,anchorX:asset.w/2,
           anchorY:p.spec.bottle?asset.h/2:asset.h,
           // A breaking bottle does two quick turns while hopping up.

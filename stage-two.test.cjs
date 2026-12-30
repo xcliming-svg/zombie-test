@@ -111,13 +111,13 @@ assert.equal(game.finishGame(4000),false); // a missing required patch delays cl
 props.breakBottle(props.items[0],4000);props.updateBreaking(4319);assert(!game.finishGame(4319));
 props.updateBreaking(4320);assert.equal(props.glassPatches.length,1);assert(game.finishGame(4320));
 game.resetGame(5000);game.recordMissionKill(game.enemies[0],'other');assert.equal(game.kills,0);
-assert.equal(element('#mission-tutorial-caption').textContent,'유리병 깨기');
+assert.equal(element('#mission-tutorial-caption').textContent,'유리병 파괴');
 assert.equal(element('#mission-tutorial').hidden,false);
 assert.equal(element('#mission-tutorial').dataset.done,'false');
 const tutorialBottle=props.items[0];
-assert(props.stageTwoImpact(tutorialBottle,5100));game.updateHUD(5100);
+assert(props.impactBottle(tutorialBottle,5100));game.updateHUD(5100);
 assert.equal(element('#mission-tutorial').dataset.done,'false');
-assert(props.stageTwoImpact(tutorialBottle,5400));props.updateBreaking(5719);game.updateHUD(5719);
+assert(props.impactBottle(tutorialBottle,5400));props.updateBreaking(5719);game.updateHUD(5719);
 assert.equal(element('#mission-tutorial').dataset.done,'false');
 props.updateBreaking(5720);game.updateHUD(5720);
 assert.equal(props.glassPatches.length,1);assert.equal(element('#mission-tutorial').dataset.done,'true');
@@ -126,7 +126,7 @@ game.updateHUD(6370);assert.equal(element('#mission-tutorial').dataset.celebrati
 assert(!game.finishGame(6370));
 for(const z of game.enemies)game.recordMissionKill(z,'bottle');assert.equal(game.kills,10);assert(!game.bonus);
 assert(game.finishGame(6371));
-game.switchOne();assert.equal(element('#mission-tutorial-caption').textContent,'축구공 드리블하기');
+game.switchOne();assert.equal(element('#mission-tutorial-caption').textContent,'축구공 드리블');
 assert.equal(element('#mission-tutorial').dataset.done,'false');
 assert.equal(element('#mission-tutorial').dataset.celebrating,'false');
 assert.equal(game.enemies.length,8);assert.equal(props.items[0].kind,'soccerBall');

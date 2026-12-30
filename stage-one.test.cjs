@@ -292,6 +292,9 @@ assert.equal(element('#mission-tutorial').dataset.done,'true');
 assert.equal(game.gameOver,true);assert.equal(game.health,25);assert.equal(game.gameEndTime,completedAt);
 assert.equal(element('#game-over-title').textContent,'STAGE CLEAR');
 assert.equal(element('#game-over').dataset.result,'clear');
+assert.equal(element('#mission-kill').dataset.failed,'false');
+assert.equal(element('#mission-tutorial').dataset.failed,'false');
+assert.equal(element('#mission-fly').dataset.failed,'true'); // optional bonus not achieved
 assert.match(element('#game-over-stats').textContent,/8 \/ 8.*미달성/);
 assert.equal(game.loseHealth(1,completedAt+1),false);
 game.recordMissionKill({},'soccer');assert.equal(game.missionKills,8);
@@ -311,10 +314,17 @@ assert.match(element('#game-over-stats').textContent,/보너스 미션 달성$/)
 game.resetGame(next+17000);assert.equal(game.gameOver,false);assert.equal(element('#game-over').hidden,true);
 assert(game.loseHealth(25,next+17020));assert.equal(element('#game-over-title').textContent,'GAME OVER');
 assert.equal(element('#game-over').dataset.result,'failed');
+game.updateHUD(next+17020);
+assert.equal(element('#mission-kill').dataset.failed,'true');
+assert.equal(element('#mission-tutorial').dataset.failed,'true');
+assert.equal(element('#game-hud').dataset.missionFailed,'true');
 // Dribbling requires real voluntary movement while the ball is owned.
 game.resetGame(next+17500);
+assert.equal(element('#mission-kill').dataset.failed,'false');
+assert.equal(element('#mission-tutorial').dataset.failed,'false');
+assert.equal(element('#game-hud').dataset.missionFailed,'false');
 assert.equal(element('#mission-tutorial').hidden,false);
-assert.equal(element('#mission-tutorial-caption').textContent,'축구공 드리블하기');
+assert.equal(element('#mission-tutorial-caption').textContent,'축구공 드리블');
 assert.equal(element('#mission-tutorial').dataset.done,'false');
 const dribbleBall=props.items[0],dribbleCenter=props.soccerCenter(dribbleBall);
 game.player.x=dribbleCenter.x-16;game.player.y=dribbleCenter.y-29;
@@ -342,6 +352,16 @@ assert.equal(game.selectZombieBloodAsset(original[0],bloodAssets).id,'blood_hit_
 assert.equal(game.render(0).filter(o=>o.assetType==='zombie-bleed').length,0);
 original[0].y=100;const originalBlood=game.selectZombieBloodAsset(original[0],bloodAssets);
 assert(game.render(Math.ceil(165+originalBlood.frames*1000/originalBlood.fps)).some(o=>o.assetType==='zombie-bleed'));
+assert.equal(game.getZombieBloodOrigin(original[0],original[0].x+16,107).y,122);
+assert.equal(game.render(Math.ceil(165+originalBlood.frames*1000/originalBlood.fps)).find(o=>o.assetType==='zombie-bleed').y,122);
+// A shard hop now also suspends original-mode walk and defense attacks.
+Object.assign(original[0],{x:300,y:329,hp:4,active:true,glassHop:{start:80000,duration:420,leftFoot:true}});
+game.updateZombieWalk(80210,210);assert.equal(original[0].y,329);
+game.updateDefenseAttacks(80210);assert.equal(original[0].edgeAttack,null);assert.equal(game.health,25);
+const originalHop=game.render(80210).find(o=>o.assetType==='zombie'&&o.x===316&&o.y===358);
+assert(originalHop&&originalHop.offsetY===-8&&originalHop.rotation===0);
+delete original[0].glassHop;
+
 // Original mode now stops at the same defense line and shares one damage cooldown.
 for(const z of original){z.hp=0;z.active=false;}
 for(const z of original.slice(0,2)){Object.assign(z,{x:300+z.slot*30,y:328.9,hp:4,active:true,angle:0,roadEntered:true,knockback:null,hitFlashUntil:0});}

@@ -1,0 +1,5 @@
+# Local source asset packs and generator dependencies (not web runtime).
+/docs/*.zip
+/docs/pixelfx/
+/docs/fusion-pixel-font/*.zip
+/docs/fusion-pixel-font/fusion-pixel-12px-monospaced-*.otf.woff2

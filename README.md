@@ -4,7 +4,7 @@
 
 - 플레이: https://xcliming-svg.github.io/zombie-test/
 - 로컬 실행: 저장소 루트에서 `python -m http.server 8000` 실행 후 `http://localhost:8000` 접속.
-- 검증: Node.js 18 이상에서 `node --test *.test.cjs` 실행 (외부 패키지 불필요).
+- 검증: Node.js 22 이상에서 `node run-tests.cjs` 실행 (외부 패키지 불필요).
 
 ## 조작
 

@@ -71,25 +71,21 @@ function pushDown(peel,centerY){
  assert(Math.abs(peel.y-peel.height/2-centerY)<2,'peel center '+(peel.y-peel.height/2)+' target '+centerY);
 }
 
-function parkAfterPlacement(peel,direction){
- const fx=game.player.x+16,fy=game.player.y+29;
- if(direction==='down'){
-   walk(fx,fy-20);walk(fx+30,fy-20);
- }else walk(fx-direction*20,fy);
- walk(game.player.x+16,Math.min(337,peel.y+30));
- // Stand off the zombie lanes and away from the glass when waiting.
- walk(568,Math.min(337,peel.y+30));
-}
-
 for(const rows of [5,7])test('stage 4 layout and reset: road '+rows,()=>{
  reset('4',rows);
  const patchY=(352-rows*16-48)+rows*8;
  assert.equal(game.zombies.length,8);
  assert.equal(new Set(game.zombies.map(z=>z.index)).size,8);
- assert(game.zombies.every(z=>z.active&&z.speed===5&&z.hp===4&&!z.blueFire));
- assert.deepEqual(Array.from(game.zombies.map(z=>z.x+16)),[240,240,400,400,240,240,400,400]);
- assert.deepEqual(Array.from(game.zombies.map(z=>z.y)),[72,40,-8,-40,-88,-120,-168,-200]);
- assert.deepEqual(Array.from(props.items.map(p=>p.kind)),['bananaPeel']);
+ assert(game.zombies.every(z=>z.active&&z.speed===z.type.speed&&z.hp===4&&!z.blueFire));
+ assert.deepEqual(Array.from(game.zombies.map(z=>z.x+16)),[240,240,400,400,74,86,560,100]);
+ const contactY=patchY-29-2;
+ const plannedY=[72,40,-8,-40,-88,-120,-168,-184];
+ assert(game.zombies.every((z,i)=>Math.abs((contactY-z.y)/z.speed-((contactY-plannedY[i])/5+20))<1e-8));
+ assert.deepEqual(Array.from(props.items.map(p=>p.kind)),['bananaPeel','bananaPeelRight']);
+  assert.deepEqual(Array.from(props.items.map(p=>p.spec.slipDirection)),[-1,1]);
+  assert.deepEqual(Array.from(props.items.map(p=>p.angle)),[-Math.PI/2,Math.PI/2]);
+  assert.deepEqual(Array.from(props.items.map(p=>p.x)),[280,360]);
+  assert(props.items.every(p=>p.y-p.height/2===352-rows*16-48-35));
  assert.deepEqual(Array.from(props.glassPatches.map(p=>[p.x,p.y])),[[160,patchY],[320,patchY],[480,patchY]]);
  assert.equal(new Set(props.glassPatches.map(p=>p.variant)).size,3);
  assert.equal(game.cars.length,0);assert.equal(game.health,25);
@@ -100,71 +96,171 @@ for(const rows of [5,7])test('stage 4 layout and reset: road '+rows,()=>{
  assert.equal(element('#mission-bonus-caption').textContent,'(보너스) 피해 없이 모든 좀비 처치');
  assert.equal(game.missionState().bonus,false);
  assert.equal(element('#mission-kick-limit').hidden,true);
- const y=game.zombies[7].y;step(60);assert(game.zombies[7].y>y&&game.zombies[7].y<0);
+ const offscreen=game.zombies.find(z=>z.y<-10);assert(offscreen);
+ const y=offscreen.y;step(60);assert(offscreen.y>y&&offscreen.y<0);
  reset('3',rows);assert.equal(props.glassPatches.length,0);assert.equal(props.items.length,4);
 });
 
-test('shared random peel direction, actual foot contact, road access, reversal, and rearm',ctx=>{
- reset();
- const asset=props.assets.bananaPeel;
- props.reset(224,5,{placements:[['bananaPeel',200,250],['bananaPeel',240,250]]});
- const [a,b]=props.items;
- assert(props.positionAllowed(a,a.x,260));assert(props.moveProp(a,0,3,1));
- assert(props.moveProp(a,-2,0,2));assert(props.moveProp(a,2,0,3));
- assert(props.moveProp(a,0,-3,4));
- const centerY=a.y-asset.h/2;
- const z={x:a.x-16,y:centerY-29-7,hp:4,walkDistance:0};
- const oldRandom=Math.random;
- let random=.75;
- Math.random=()=>random;ctx.after(()=>{Math.random=oldRandom;});
- assert(!props.triggerBanana(z));assert(!z.bananaSlip);
- z.y=centerY-29-4;assert(!props.triggerBanana(z));assert(!z.bananaSlip);
- z.y=centerY-29;assert(props.triggerBanana(z));
- assert.equal(z.bananaSlip.direction,1);
- let reversed=false,seen=0;
- for(let i=0;i<240&&z.bananaSlip;i++){
-   props.updateBananaSlip(z,i*16,16);
-   if(z.bananaSlip?.direction===-1){reversed=true;seen=z.bananaSlip.seen.size;}
- }
- assert(reversed);assert.equal(seen,2);assert(!z.bananaSlip);
- assert(z.x+16<180,'second peel should move zombie left past the first, not ping-pong');
- assert.equal(z.hp,4);assert(!props.triggerBanana(z));
- // A genuinely new encounter can use the same peel again after leaving it.
- z.x=a.x-16;z.y=a.y-asset.h/2-29;
- random=.25;assert(props.triggerBanana(z));assert.equal(z.bananaSlip.direction,-1);
- // Native peel uses its dedicated low layer rather than normal prop depth.
- const submitted=[];props.submit({submit:r=>submitted.push(r)},0);
- assert(submitted.some(r=>r.assetType==='banana-peel'));
- assert.match(src,/registerType\('banana-peel',\{[^}]*renderLayer:-\.5/);
+test('both peel types widen the sole contact only horizontally and require the central y band',()=>{
+  reset();
+  props.reset(224,5,{placements:[['bananaPeel',200,250],['bananaPeelRight',400,250]]});
+  for(const p of props.items){
+    const bounds=props.visualBounds(p),left=Math.round(bounds.left),top=Math.round(bounds.top);
+    const centerY=top+p.height/2,bandTop=centerY-2,bandBottom=centerY+2;
+    const zombie=(fx,fy)=>({x:fx-16,y:fy-29,hp:4,walkDistance:0});
+    const expected=new Set(),actual=new Set();
+    const {w,h,contactRows}=p.asset;
+    for(let sy=0;sy<h;sy++)for(let sx=0;sx<w;sx++)if(contactRows[sy]&(1<<sx)){
+      const x=p.spec.slipDirection>0?h-1-sy:sy,y=p.spec.slipDirection>0?sx:w-1-sx;
+      expected.add(y*h+x);
+      const fy=top+y+.5,z=zombie(left+x+.5,fy);
+      const inBand=fy>=bandTop&&fy<=bandBottom;
+      assert.equal(props.triggerBanana(z),inBand,'central-band pixel '+[p.kind,x,y]);
+      if(inBand)assert.equal(z.bananaSlip.direction,p.spec.slipDirection);
+      assert.equal(z.hp,4);
+    }
+    for(const [y,a,b] of p.bananaGroundRuns)for(let x=a;x<b;x++)actual.add(y*h+x);
+    assert.equal(expected.size,98);assert.deepEqual([...actual].sort(),[...expected].sort());
+    // Even an opaque pixel in the upper or lower part cannot trigger.
+    for(const y of [top-3.99,top-1,top,top+.5,bandTop-.01,bandBottom+.01,top+p.height-.5,top+p.height+.01]){
+      assert(!props.triggerBanana(zombie(p.x,y)),'trigger outside the central y band');
+    }
+    // Both horizontal edges are reachable using the sole width, but only
+    // within the central band and when an actual opaque row is touched.
+    for(let row=0;row<w;row++){
+      const columns=Array.from({length:h},(_,x)=>x).filter(x=>expected.has(row*h+x));
+      if(!columns.length)continue;
+      const a=left+columns[0],b=left+columns.at(-1)+1,y=top+row+.5;
+      if(y<bandTop||y>bandBottom)continue;
+      for(const x of [a-5.9,b+5.9])assert(props.triggerBanana(zombie(x,y)),'missed partial sole contact');
+      for(const x of [a-6.01,b+6.01])assert(!props.triggerBanana(zombie(x,y)),'transparent or outside pixels triggered');
+    }
+    const from={x:p.x,y:top-24},to={x:p.x,y:top+p.height+24};
+    assert.equal(props.bananaContact(p,from,{x:p.x,y:bandTop-.01}),null,'walking over the upper tip does not trigger');
+    const t=props.bananaContact(p,from,to);
+    assert(t!==null&&Math.abs(from.y+(to.y-from.y)*t-bandTop)<1e-6,'sweep enters only at central band');
+    assert(props.triggerBanana(zombie(to.x,to.y),from,to),'fast sweep must hit');
+    const centred=zombie(p.x,centerY),startX=centred.x;
+    assert(props.triggerBanana(centred));
+    for(let i=0;i<240&&centred.bananaSlip;i++)props.updateBananaSlip(centred,i*16,16);
+    assert(!centred.bananaSlip);
+    assert(Math.abs(centred.x-startX-p.spec.slipDirection*80)<1e-6);
+    assert.equal(centred.hp,4);
+    assert(props.positionAllowed(p,p.x,260));assert(props.moveProp(p,0,3,1));
+    assert(props.moveProp(p,0,-3,2));
+  }
+  const submitted=[];props.submit({submit:r=>submitted.push(r)},0);
+  const peels=submitted.filter(r=>r.assetType==='banana-peel');
+  assert.equal(peels.length,2);assert.equal(peels[0].source,peels[1].source);
+  assert.deepEqual(peels.map(r=>r.rotation),[-Math.PI/2,Math.PI/2]);
+  for(const [i,p] of props.items.entries()){
+    assert.equal(peels[i].anchorX,p.width/2);assert.equal(peels[i].anchorY,p.height/2);
+    assert.equal(peels[i].y,p.y-p.height/2);
+    assert.equal(peels[i].flatGround,true);assert.equal(peels[i].sortGroundY,p.y);
+  }
+  assert.match(src,/registerType\('banana-peel',\{[^}]*renderLayer:-\.5/);
 });
 
-for(const rows of [5,7])test('stage 4 clears four alternating pairs with one peel and real player movement: road '+rows,ctx=>{
- reset('4',rows);
- const slipKills=[],glassStep=props.onGlassStep;
- ctx.after(()=>{props.onGlassStep=glassStep;});
- props.onGlassStep=(z,patch,time)=>{
-   const sliding=!!z.bananaSlip;
-   glassStep(z,patch,time);
-   if(z.hp<=0)slipKills.push({slot:z.slot,sliding});
- };
- const peel=props.items[0],patchY=props.glassPatches[0].y;
- pushHorizontal(peel,240);
- pushDown(peel,patchY);parkAfterPlacement(peel,'down');
- for(let wave=0;wave<4;wave++){
-   waitUntil(()=>game.kills===(wave+1)*2);
-   assert(game.zombies.slice(0,(wave+1)*2).every(z=>z.hp===0));
-   assert(game.zombies.slice((wave+1)*2).every(z=>z.hp===4));
-   if(wave<3){const x=wave%2?240:400,direction=Math.sign(x-peel.x);pushHorizontal(peel,x);parkAfterPlacement(peel,direction);}
- }
- waitUntil(()=>game.gameOver);
- assert.equal(game.kills,8);assert(game.health>0);
- assert.equal(slipKills.length,8);assert(slipKills.every(k=>k.sliding),'all eight must die from glass during the redirected slide');
- assert.equal(element('#game-over-title').textContent,'STAGE CLEAR');
- for(const z of game.zombies){
-   const targets=Math.floor(z.slot/2)%2?[320,480]:[160,320];
-   assert(targets.some(x=>Math.abs(z.x+16-x)<23));
- }
- console.log('stage 4 real input clear '+rows+' road rows, '+(t/1000).toFixed(1)+'s, '+game.health+' HP');
+test('a peel stays blocked until the zombie sole leaves its opaque contact area',()=>{
+  reset();
+  props.reset(224,5,{placements:[['bananaPeel',200,250]]});
+  const [p]=props.items,z={x:p.x-16,y:p.y-p.height/2-29,hp:4};
+  assert(props.triggerBanana(z));
+  props.finishBananaSlip(z);
+  assert(!props.triggerBanana(z));assert(z.bananaRearm.has(p.id));
+  z.x+=p.width/2+7;
+  assert(!props.triggerBanana(z));assert(!z.bananaRearm);
+  z.x=p.x-16;
+  assert(props.triggerBanana(z));assert.equal(z.bananaSlip.direction,-1);
+});
+
+for(const secondKind of ['bananaPeel','bananaPeelRight'])test('peel chain uses the next peel direction and rearms only after leaving: '+secondKind,()=>{
+  reset();
+  props.reset(224,5,{placements:[['bananaPeelRight',200,250],[secondKind,240,250]]});
+  const [a,b]=props.items,centerY=a.y-a.height/2;
+  const z={x:a.x-16,y:centerY-29,hp:4,walkDistance:0};
+  assert(props.triggerBanana(z));assert.equal(z.bananaSlip.direction,1);
+  let next=false;
+  for(let i=0;i<240&&z.bananaSlip;i++){
+    props.updateBananaSlip(z,i*16,16);
+    if(z.bananaSlip?.seen.has(b.id)){
+      next=true;assert.equal(z.bananaSlip.direction,b.spec.slipDirection);
+      assert.equal(z.bananaSlip.seen.size,2);
+    }
+  }
+  assert(next);assert(!z.bananaSlip);
+  assert(b.spec.slipDirection===-1?z.x+16<180:z.x+16>300);
+  assert.equal(z.hp,4);assert(!props.triggerBanana(z));
+  z.x=a.x-16;z.y=centerY-29;
+  assert(props.triggerBanana(z));assert.equal(z.bananaSlip.direction,1);
+});
+
+for(const rows of [5,7])test('stage 4 clears all groups only after directional peel relocation: road '+rows,ctx=>{
+  reset('4',rows);
+  const slipKills=[],slipStarts=[],glassStep=props.onGlassStep,triggerBanana=props.triggerBanana;
+  ctx.after(()=>{props.onGlassStep=glassStep;props.triggerBanana=triggerBanana;});
+  props.triggerBanana=function(z,...args){
+    const triggered=triggerBanana.call(this,z,...args);
+    if(triggered)slipStarts.push({slot:z.slot,direction:z.bananaSlip.direction,time:t});
+    return triggered;
+  };
+  props.onGlassStep=(z,patch,time)=>{
+    const sliding=!!z.bananaSlip;
+    glassStep(z,patch,time);
+    if(z.hp<=0)slipKills.push({slot:z.slot,sliding,direction:z.bananaSlip?.direction,patchX:patch.x});
+  };
+  const [left,right]=props.items,patchY=props.glassPatches[0].y;
+  assert(props.moveProp(left,240-left.x,patchY+left.height/2-left.y,t));
+  assert(props.moveProp(right,400-right.x,patchY+right.height/2-right.y,t));
+  for(let wave=0;wave<4;wave++){
+    waitUntil(()=>game.kills===(wave+1)*2);
+    assert(game.zombies.slice(0,(wave+1)*2).every(z=>z.hp===0));
+    assert(game.zombies.slice((wave+1)*2).every(z=>z.hp===4));
+    if(wave===0)assert(props.moveProp(left,560-left.x,0,t));
+    if(wave===1)assert(props.moveProp(right,80-right.x,0,t));
+    if(wave===2)assert(props.moveProp(right,100-right.x,0,t));
+  }
+  waitUntil(()=>game.gameOver);
+  assert.equal(game.kills,8);assert(game.health>0);
+  assert.equal(slipKills.length,8);assert(slipKills.every(k=>k.sliding),'all eight must die from glass during the redirected slide');
+  assert.equal(element('#game-over-title').textContent,'STAGE CLEAR');
+  assert.deepEqual(slipKills.map(k=>[k.slot,k.direction,k.patchX]),[
+    [0,-1,160],[1,-1,160],[2,1,480],[3,1,480],
+    [4,1,160],[5,1,160],[6,-1,480],[7,1,160]
+  ]);
+  assert.deepEqual(slipStarts.map(k=>[k.slot,k.direction]),[
+    [0,-1],[1,-1],[2,1],[3,1],[4,1],[5,1],[6,-1],[7,1]
+  ]);
+  assert(Math.abs(slipStarts[7].time-slipStarts[6].time-3200)<=100,'last group must trigger the opposite peel 3.2s later');
+  for(const z of game.zombies){
+    const target=[160,160,480,480,160,160,480,160][z.slot];
+    assert(Math.abs(z.x+16-target)<23);
+  }
+});
+ 
+test('leaving both peels on the first two lanes cannot clear the later groups',()=>{
+  reset();
+  const [left,right]=props.items,patchY=props.glassPatches[0].y;
+  assert(props.moveProp(left,240-left.x,patchY+left.height/2-left.y,t));
+  assert(props.moveProp(right,400-right.x,patchY+right.height/2-right.y,t));
+  waitUntil(()=>game.gameOver);
+  assert.equal(game.kills,4);assert.equal(game.health,0);
+  assert(game.zombies.slice(4).every(z=>z.hp===4));
+  assert.equal(element('#game-over-title').textContent,'GAME OVER');
+});
+
+test('the final left-side zombie needs the rightward peel moved again after group 3',()=>{
+  reset();
+  const [left,right]=props.items,patchY=props.glassPatches[0].y;
+  assert(props.moveProp(left,240-left.x,patchY+left.height/2-left.y,t));
+  assert(props.moveProp(right,400-right.x,patchY+right.height/2-right.y,t));
+  waitUntil(()=>game.kills===2);assert(props.moveProp(left,560-left.x,0,t));
+  waitUntil(()=>game.kills===4);assert(props.moveProp(right,80-right.x,0,t));
+  waitUntil(()=>game.kills===6);
+  waitUntil(()=>game.gameOver);
+  assert.equal(game.kills,7);assert.equal(game.zombies[6].hp,0);
+  assert.equal(game.zombies[7].hp,4);assert.equal(game.health,0);
+  assert.equal(element('#game-over-title').textContent,'GAME OVER');
 });
 
 test('untouched banana cannot automatically clear either column',()=>{
@@ -207,43 +303,51 @@ for(const damaged of [false,true])test('stage 4 zero damage bonus, damage='+dama
  assert.equal(element('#mission-fly').dataset.failed,'false');
 });
 
-// Move the peel below the shard row before crossing, then back into position.
 // All controls here are ordinary mouse-movement inputs, not state edits.
+function parkSafe(peel,direction=-1){
+  // Step off the peel's column before moving below it. This avoids both
+  // nudging the aligned peel and crossing the next approaching walker.
+  const fy=game.player.y+29,side=peel.x+30;
+  walk(side,fy);walk(side,peel.y-peel.height/2+direction*30);
+}
 function pushUp(peel,centerY){
- const x=peel.x,side=x+(game.player.x+16<x?-30:30);
- walk(side,game.player.y+29);
- walk(side,peel.y+22);walk(x,peel.y+22);
- walk(x,centerY+peel.height/2+5);
- assert(Math.abs(peel.y-peel.height/2-centerY)<2,'up peel center '+(peel.y-peel.height/2)+' target '+centerY);
+  const x=peel.x,side=x+(game.player.x+16<x?-30:30);
+  walk(side,game.player.y+29);
+  walk(side,peel.y+22);walk(x,peel.y+22);
+  walk(x,centerY+peel.height/2+5);
+  assert(Math.abs(peel.y-peel.height/2-centerY)<2,'up peel center '+(peel.y-peel.height/2)+' target '+centerY);
 }
 function pushHorizontalBelow(peel,x){
- const sign=Math.sign(x-peel.x),y=peel.y-3,approach=peel.x-sign*30;
- walk(game.player.x+16,game.player.y+29-12);walk(approach,game.player.y+29);walk(approach,y);
- walk(x-sign*11,y);
- assert(Math.abs(peel.x-x)<2,'below peel x '+peel.x+' target '+x);
+  const sign=Math.sign(x-peel.x),y=peel.y-3,approach=peel.x-sign*30;
+  walk(game.player.x+16,game.player.y+29-12);
+  walk(approach,game.player.y+29);walk(approach,y);
+  walk(x-sign*11,y);
+  assert(Math.abs(peel.x-x)<2,'below peel x '+peel.x+' target '+x);
 }
-function parkSafe(peel,direction=-1){
- const fx=game.player.x+16,fy=game.player.y+29;
- walk(fx,fy+direction*20);walk(peel.x+30,fy+direction*20);
+function transferBelow(peel,x,patchY){
+  pushDown(peel,patchY+32);pushHorizontalBelow(peel,x);pushUp(peel,patchY);
+  parkSafe(peel,1);
 }
-for(const rows of [5,7])test('stage 4 real input no damage clear: road '+rows,()=>{
- reset('4',rows);
- const peel=props.items[0],patchY=props.glassPatches[0].y;
- walk(370,game.player.y+29); // Avoid the central shard on the initial approach.
- pushHorizontal(peel,240);pushDown(peel,patchY);parkSafe(peel);
- for(let wave=0;wave<4;wave++){
-   waitUntil(()=>game.kills===(wave+1)*2);
-   assert.equal(game.health,25,'damage on wave '+wave+' t='+t);
-   if(wave<3){
-     pushDown(peel,patchY+32);
-     pushHorizontalBelow(peel,wave%2?240:400);
-     pushUp(peel,patchY);parkSafe(peel,1);
-     assert.equal(game.health,25,'damage during transfer '+wave+' t='+t);
-   }
- }
- waitUntil(()=>game.gameOver);
- assert.equal(game.kills,8);assert.equal(game.health,25);
- assert.equal(game.missionState().bonus,true);
- assert.equal(element('#mission-fly').dataset.done,'true');
- console.log('stage 4 no damage clear '+rows+' road rows, '+(t/1000).toFixed(1)+'s, '+game.health+' HP');
+for(const rows of [5,7])test('stage 4 real input no damage clear after all required peel transfers: road '+rows,()=>{
+  reset('4',rows);
+  const [left,right]=props.items,patchY=props.glassPatches[0].y;
+  walk(370,game.player.y+29); // Avoid the central shard on the initial approach.
+  pushHorizontal(left,240);pushDown(left,patchY);parkSafe(left,1);
+  pushHorizontal(right,400);pushDown(right,patchY);parkSafe(right,1);
+  waitUntil(()=>game.kills===2);
+  transferBelow(left,560,patchY);
+  assert.equal(game.health,25);
+  waitUntil(()=>game.kills===4);
+  transferBelow(right,80,patchY);
+  assert.equal(game.health,25);
+  waitUntil(()=>game.kills===6);
+  pushHorizontalBelow(right,100);
+  walk(right.x-30,game.player.y+29);walk(right.x-30,patchY+30);
+  assert.equal(game.health,25);
+  waitUntil(()=>game.kills===8);
+  waitUntil(()=>game.gameOver);
+  assert.equal(game.kills,8);assert.equal(game.health,25);
+  assert.equal(game.missionState().bonus,true);
+  assert.equal(element('#mission-fly').dataset.done,'true');
+  console.log('stage 4 real input with all transfers '+rows+' road rows: '+(t/1000).toFixed(1)+'s, '+game.health+' HP');
 });

@@ -87,21 +87,24 @@
     // At impact: red contour (and a short hit stop for impulse hits).
     // At +65ms: blood spray and optional directional knockback; then bleeding.
     damageZombie(zombie, damage, hitX, hitY, time, {
-      cause='other', contact=false, impulse=null
+      cause='other', contact=false, impulse=null, suppressBlood=false
     }={}) {
-      if (zombie.hp <= 0 || zombie.escaped || !(damage > 0) || !Number.isFinite(damage)) return false;
+      if ((zombie.jumper&&cause!=='soccer'&&cause!=='fly') || zombie.hp <= 0 || zombie.escaped || !(damage > 0) || !Number.isFinite(damage)) return false;
       if (zombie.blueFire && time >= zombie.blueFire.dousedUntil) damage *= .5;
       const previousHp=zombie.hp;
       zombie.hp = Math.max(0, zombie.hp - damage);
       if(zombie.hp===previousHp)return false;
+      // Permanent per-life history, recorded only on real HP loss.
+      if(zombie.elite&&cause!=='bottle'&&cause!=='glass')zombie.nonBottleDamage=true;
       if (zombie.hp < 1e-7) zombie.hp = 0;
       zombie.firstDamageAt??=time;
       zombie.lastDamageAt=time;
       if(contact)this.contactImpact(hitX,hitY,time);
       window.GameRendering.markActionFeedback(zombie,'hurt',time);
       if(impulse||zombie.hp===0)this.onZombieHitFlash(zombie,time);
-      const blood = this.selectBloodAsset(zombie,this.bloodAssets) ||
-        this.bloodAssets[Math.floor(Math.random() * this.bloodAssets.length)];
+      const blood = suppressBlood&&zombie.hp>0?null:(this.selectBloodAsset(zombie,this.bloodAssets) ||
+        this.bloodAssets[Math.floor(Math.random() * this.bloodAssets.length)]);
+      zombie.suppressBleeding=!blood;
       if (zombie.hp === 0) {
         zombie.deathCause=cause;
         zombie.deathBloodAsset = blood;
@@ -109,7 +112,7 @@
       }
       const origin = this.getBloodOrigin(zombie, hitX, hitY);
       const startAt=time+HIT_REACTION_DELAY_MS;
-      zombie.bleedReadyAt=startAt+blood.frames*1000/blood.fps;
+      zombie.bleedReadyAt=blood?startAt+blood.frames*1000/blood.fps:startAt;
       this.hitReactions.push({
         zombie, impulse, blood, offsetX: origin.x-zombie.x, offsetY: origin.y-zombie.y, startAt
       });
@@ -147,9 +150,11 @@
         // Rapid repeated damage restarts a single spray for this target;
         // never stack a spray on top of its ongoing bleeding animation.
         this.effects=this.effects.filter(fx=>fx.bloodOwner!==zombie);
-        this.addEffect(blood,zombie.x+offsetX,zombie.y+offsetY,time);
-        this.effects.at(-1).bloodOwner=zombie;
-        zombie.bleedReadyAt=Math.max(zombie.bleedReadyAt||0,time+blood.frames*1000/blood.fps);
+        if(blood){
+          this.addEffect(blood,zombie.x+offsetX,zombie.y+offsetY,time);
+          this.effects.at(-1).bloodOwner=zombie;
+          zombie.bleedReadyAt=Math.max(zombie.bleedReadyAt||0,time+blood.frames*1000/blood.fps);
+        }
         if(impulse)this.onZombieKnockback(zombie,impulse.dx,impulse.dy,startAt,impulse.distance,impulse.duration);
         touched.add(zombie);
       }

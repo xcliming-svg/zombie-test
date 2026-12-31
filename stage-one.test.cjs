@@ -133,8 +133,8 @@ assert.equal(element('#game-over').style['--hp-hurt'],'#d00001');
 assert.equal(element('#game-hud').style['--hp-track'],'#550208');
 assert.equal(game.enemies,initialEnemies);assert.equal(game.health,25);
 assert.equal(game.enemies.length,8);assert.equal(new Set(game.enemies.map(z=>z.index)).size,8);
-assert.equal(game.enemies.filter(z=>z.speed===7.5).length,2);
-assert.equal(game.enemies.filter(z=>z.speed===5).length,6);
+assert(game.enemies.every(z=>z.speed===z.type.speed));
+assert(new Set(game.enemies.map(z=>z.speed)).size>1);
 assert(game.enemies.every(z=>z.active&&z.hp===4&&!z.blueFire&&z.x>=170&&z.x<=440&&z.y>=4&&z.y<=52));
 assert.equal(game.cars.length,0);assert.equal(game.player.facing,'down');
 assert.equal(element('#mission-count').textContent,'0/8');
@@ -146,12 +146,12 @@ for(let i=0;i<8;i++){
   assert(Math.abs(z.y-initial[i].y-z.speed)<1e-8);
 }
 game.enemies[0].hp=0;
-for(let i=2;i<75;i++)game.updateZombieWalk(i*1000,1000);
+for(let i=2;i<175;i++)game.updateZombieWalk(i*1000,1000);
 assert.equal(game.enemies[0].hp,0);assert(game.enemies.slice(1).every(z=>z.y===329&&!z.escaped));
 // Isolate one edge attacker: two whole-body shoves, impact/dust at each contact.
 for(const z of game.enemies.slice(2))z.hp=0;
 const attacker=game.enemies[1];
-game.updateDefenseAttacks(75000);
+game.updateDefenseAttacks(175000);
 const startAt=attacker.edgeAttack.start;
 assert.equal(game.health,25);
 assert.equal(game.defenseAttackPose(attacker,startAt+140).offsetY,-3);
@@ -344,7 +344,7 @@ game.updateHUD(next+18295);assert.equal(element('#mission-tutorial').dataset.cel
 game.updateHUD(next+18300);assert.equal(element('#mission-tutorial').dataset.celebrating,'false'); // no replay
 game.resetGame(next+18400);assert.equal(element('#mission-tutorial').dataset.done,'false');
 assert.equal(element('#mission-tutorial').dataset.celebrating,'false');
-const original=game.original();assert.equal(element('#mission-tutorial').hidden,true);assert.equal(original.length,64);assert.equal(game.cars.length,2);
+const original=game.original();assert.equal(element('#mission-tutorial').hidden,true);assert.equal(original.length,70);assert.equal(game.cars.length,2);
 assert.equal(game.player.facing,'up');assert.equal(element('#mission-count').textContent,'0/10');
 assert.equal(game.selectZombieBloodAsset(original[0],bloodAssets),null);
 original[0].hp=2;original[0].firstDamageAt=100;original[0].lastDamageAt=100;

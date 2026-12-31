@@ -21,31 +21,138 @@
     hint:document.querySelector('#hud-kick'),kickLimit:document.querySelector('#mission-kick-limit'),
     kickCount:document.querySelector('#mission-kick-count')};
   let missionKills=0,missionFly=false,missionRicochet=false,kickPose=null;
-  let stageOne=false,stageTwo=false,stageThree=false,stageFour=false,missionGlassKills=0,missionSoccerKicks=0,missionDamageTaken=0;
+  let stageOne=false,stageTwo=false,stageThree=false,stageFour=false,stageFive=false,stageSix=false,stageSeven=false,stageEight=false,stageNine=false,missionGlassKills=0,missionSoccerKicks=0,missionDamageTaken=0;
+  const missionEarlyEliteKills=new Set(),missionStageSixBottleKills=new Set(),missionStageSixKills=new Set(),missionStageEightKills=new Set(),missionStageNineKills=new Set();
   const DRIBBLE_GOAL_DISTANCE=14, MISSION_COMPLETE_MS=650, MISSION_CHECK_HOLD_MS=220;
   let missionDribbleDistance=0;
   const missionPulseUntil=new Map();
-  const fixedStage=()=>stageOne||stageTwo||stageThree||stageFour;
+  const escortStage=()=>stageSeven||stageNine;
+  const fixedStage=()=>stageOne||stageTwo||stageThree||stageFour||stageFive||stageSix||escortStage()||stageEight;
   function selectStageMode(value){
-    stageOne=value==='1';stageTwo=value==='2';stageThree=value==='3';stageFour=value==='4';
+    stageOne=value==='1';stageTwo=value==='2';stageThree=value==='3';stageFour=value==='4';stageFive=value==='5';stageSix=value==='6';stageSeven=value==='7';stageEight=value==='8';stageNine=value==='9';
   }
   const STAGE_ONE_SPRITES=[0,2,9,14,18,27,33,60];
   const STAGE_TWO_SPRITES=[...STAGE_ONE_SPRITES,1,4];
   const STAGE_THREE_SPRITES=[0,2,9,14,18,27];
   const STAGE_THREE_KICK_LIMIT=6,STAGE_THREE_BONUS_KICK_LIMIT=4;
-  // Five 80px-spaced lane centres. One movable peel redirects two
-  // sequential columns onto already-established glass patches.
+  // Three glass patches on the odd lanes. The first two pairs teach each
+  // peel; the outer approaches and split final pair require repositioning.
   const STAGE_FOUR_LANES=[160,240,320,400,480];
+  const STAGE_FOUR_SETUP_SECONDS=20;
+  const STAGE_FOUR_GROUPS=[
+    {xs:[STAGE_FOUR_LANES[1],STAGE_FOUR_LANES[1]],frontY:72,gap:32},
+    {xs:[STAGE_FOUR_LANES[3],STAGE_FOUR_LANES[3]],frontY:-8,gap:32},
+    {xs:[STAGE_FOUR_LANES[0]-86,STAGE_FOUR_LANES[0]-74],frontY:-88,gap:32},
+    {xs:[STAGE_FOUR_LANES[4]+80,STAGE_FOUR_LANES[0]-60],frontY:-168,gap:16}
+  ];
   const STAGE_FOUR_SPRITES=STAGE_ONE_SPRITES;
-  function stageFourPlacements(roadTop,assets){
-    return [['bananaPeel',WIDTH/2,roadTop-35+assets.bananaPeel.h/2,0]];
+  const STAGE_FIVE_ELITE_SPRITE=47,STAGE_FIVE_ELITE_HP=8;
+  // Fast diagonal walk, but controlled downward progress: the threat is
+  // harder to aim at, not simply a much shorter defense deadline.
+  const ELITE_ZIG_SPAN=18,ELITE_ZIG_SIDE_SPEED=14,ELITE_ZIG_FORWARD_SPEED=5.8;
+  const STAGE_FIVE_SPRITES=[0,2,9,14,18,27,STAGE_FIVE_ELITE_SPRITE,STAGE_FIVE_ELITE_SPRITE];
+  const STAGE_SIX_JUMP_SPRITES=[53,61],STAGE_SIX_JUMP_HP=4,STAGE_SIX_ENEMY_COUNT=5;
+  const STAGE_SIX_ELITE_COUNT=STAGE_SIX_ENEMY_COUNT-STAGE_SIX_JUMP_SPRITES.length;
+  // Native ground positions: two cap wearers and three unawakened elites.
+  const STAGE_SIX_LAYOUT=[
+    {x:132,y:48},{x:390,y:52},{x:510,y:12},
+    {x:206,y:-18,jumper:53},{x:434,y:-38,jumper:61}
+  ];
+  // Loose, staggered packs enter from above, rather than standing in
+  // straight files on the sidewalk. Each walker keeps its own final lane.
+  // Two central elites can be caught by one carefully timed swarm.
+  const STAGE_EIGHT_LANES=[112,528],STAGE_EIGHT_BAGS=[144,320,496];
+  const STAGE_EIGHT_NORMAL_LAYOUT=[
+    {sprite:16,x:76,y:-33,goal:107},{sprite:0,x:142,y:-42,goal:117},
+    {sprite:20,x:46,y:-72,goal:100},{sprite:24,x:188,y:-94,goal:124},
+    {sprite:6,x:106,y:-60,goal:112},
+    {sprite:38,x:560,y:-36,goal:534},{sprite:3,x:493,y:-51,goal:520},
+    {sprite:14,x:592,y:-83,goal:540},{sprite:51,x:450,y:-68,goal:516},
+    {sprite:40,x:532,y:-95,goal:528}
+  ];
+  const STAGE_EIGHT_ENEMY_COUNT=14;
+  function stageEightPlacements(roadTop,roadRows,assets){
+    return [
+      ['soccerBall',WIDTH/2,roadTop+roadRows*8+assets.soccerBall.h/2,0],
+      ...STAGE_EIGHT_BAGS.map(x=>['trashBagWhite',x,Math.min(166,roadTop-26),0]),
+      ...STAGE_EIGHT_LANES.map((x,i)=>['glassBottle',x,roadTop+12+assets.glassBottle.h/2,i?.35:-.28])
+    ];
   }
-  // Three predictable pairs, with the fast zombies in front on the outside.
+  // Ten ordinary walkers enter from above at their shared type speeds.
+  // The leftmost one automatically slips right; the others threaten the
+  // routes in staggered waves at their new, nearly level walking heights.
+  const STAGE_SEVEN_SPRITES=[53,16,53,38,61,53,61,51,52,3];
+  const STAGE_SEVEN_LAYOUT=[
+    [300,-65],[405,-82],[350,-53],[405,-33],[180,-32],
+    [300,-32],[350,-97],[465,-44],[465,-88],[590,-112]
+  ];
+  // Shallow alternating turns around each starting height. No large
+  // vertical excursions; progress is always rightward.
+  const STAGE_SEVEN_ROUTES=[
+    [[100,142],[180,150],[260,138],[340,146],[420,154],[500,142],[580,150],[656,146]],
+    [[100,170],[180,176],[260,164],[340,174],[420,166],[500,172],[580,176],[656,170]]
+  ];
+  // Both survivors start visibly on the upper sidewalk in either road
+  // width. They leave immediately; the lower walker remains slower.
+  const STAGE_SEVEN_HUMAN_START=[146,170];
+  // Survivor kind owns its speed; an additional skin of the same source
+  // person uses the same speed, independently of the selected stage.
+  const SURVIVOR_SPEED_BY_SOURCE=Object.freeze({28:12,29:8.5});
+  const SURVIVOR_ZOMBIE_DAMAGE=3;
+  const survivorGoal=()=>stageNine?3:2;
+  let survivors=[],missionSurvivors=0;
+  function stageSevenPlacements(assets){
+    return [['bananaPeel',242,105],['bananaPeelRight',180,70],
+      ['bananaPeelDown',368,80]]
+      .map(([kind,x,y])=>[kind,x,y+assets.bananaPeel.h/2]);
+  }
+  // One left-to-right and two right-to-left routes at the fixed
+  // survivor speeds. The third uses another existing human skin.
+  const STAGE_NINE_ROUTES=[STAGE_SEVEN_ROUTES[0].map(([x,y])=>[x,y+24]),
+    STAGE_SEVEN_ROUTES[1].map(([x,y])=>[WIDTH-x,y+24]),
+    STAGE_SEVEN_ROUTES[0].map(([x,y])=>[WIDTH-x,y-6])];
+  const STAGE_NINE_HUMAN_START=[170,194,140];
+  const STAGE_NINE_HUMAN_DELAY=[0,18000,5000];
+  // Only ordinary-type sprites (base speed 3.8); no special/firefighter
+  // zombies, and no banana-dependent paths.
+  const STAGE_NINE_LAYOUT=[
+    {sprite:0,x:112,y:-74},{sprite:3,x:89,y:-82},
+    {sprite:14,x:520,y:-32},{sprite:26,x:540,y:-36},
+    {sprite:30,x:350,y:-40},{sprite:31,x:370,y:-38},
+    {sprite:40,x:250,y:-90},{sprite:41,x:270,y:-78},
+    {sprite:42,x:395,y:-125},{sprite:44,x:233,y:-165},
+    {sprite:48,x:331,y:-133,goal:386},{sprite:3,x:288,y:-170,goal:245}
+  ];
+  function stageNinePlacements(){
+    return [
+      ...[[72,115],[490,116],[385,145],[245,150]].map(([x,y])=>['trashBagWhite',x,y,0]),
+      ['glassBottle',270,115,0],['glassBottle',410,116,0]
+    ];
+  }
+  function stageSixPlacements(roadTop,roadRows,assets){
+    return [
+      ['soccerBall',WIDTH/2,roadTop+roadRows*8+assets.soccerBall.h/2,0],
+      ['glassBottle',136,roadTop-28,-.28],
+      ['glassBottle',286,roadTop-28,.35],
+      ['glassBottle',490,roadTop-28,-.42]
+    ];
+  }
+  // One random ball in each separated road region: no stacked or unreachable spawns.
+  function stageFivePlacements(roadTop,roadRows,assets){
+    const center=roadTop+roadRows*8;
+    return Array.from({length:4},(_,i)=>['soccerBall',80+i*160+(Math.random()-.5)*88,
+      center+(Math.random()-.5)*40+assets.soccerBall.h/2,Math.random()*Math.PI*2]);
+  }
+  function stageFourPlacements(roadTop,assets){
+    const y=roadTop-35+assets.bananaPeel.h/2;
+    return [['bananaPeel',WIDTH/2-40,y],['bananaPeelRight',WIDTH/2+40,y]];
+  }
+  // Three predictable pairs, with the lead walkers starting further forward.
   // Bottles start slightly off each walking lane (outside the shard radius).
   const STAGE_THREE_LANES=Object.freeze([
-    {x:144,bottleOffset:26,fastFront:true,angle:-.28},
-    {x:320,bottleOffset:-26,fastFront:false,angle:.35},
-    {x:496,bottleOffset:26,fastFront:true,angle:-.42}
+    {x:144,bottleOffset:26,angle:-.28},
+    {x:320,bottleOffset:-26,angle:.35},
+    {x:496,bottleOffset:26,angle:-.42}
   ]);
   function stageThreePlacements(roadTop,roadRows,assets){
     const center=roadTop+roadRows*8;
@@ -54,9 +161,12 @@
       ...STAGE_THREE_LANES.map(l=>['glassBottle',l.x+l.bottleOffset,center-15+assets.glassBottle.h/2,l.angle])
     ];
   }
-  const STAGE_ONE_HP=4, STAGE_ONE_SPEED=5, STAGE_ONE_FAST_SPEED=7.5;
+  const STAGE_ONE_HP=4;
   const DEFENSE_EDGE_Y=HEIGHT-HP_HEIGHT-23; // closer to the overlaid HP strip
+  // Jumpers reach the same defense line as every other attacker.
+  const JUMP_ROAM_TOP=0,JUMP_ROAM_BOTTOM=DEFENSE_EDGE_Y;
   const DEFENSE_STRIKE_TIMES=[220,650], DEFENSE_ATTACK_PERIOD=2550;
+  const SINGLE_ATTACK_MS=430;
   const DEFENSE_HP_COOLDOWN=1400;
   let defenseHpNextHitAt=0;
   const cameraShake=new GameRendering.ScreenShake();
@@ -68,7 +178,7 @@
   const roadSize = document.querySelector('#road-size');
   const stageSelect = document.querySelector('#stage-select');
   let assetStyles;
-  let deathHeadAtlas;
+  let deathHeadAtlas,awakenedDeathHeadAtlas,awakenedZombieWalkAtlas;
   let objectRenderer;
   let combat;
   let props;
@@ -119,7 +229,75 @@
   const sheets = {};
   const ZOMBIE_SIZE = 32;
   const ZOMBIE_SHEET_COLS = 8;
-  const ZOMBIE_COUNT = 64;
+  const ORIGINAL_ZOMBIE_COUNT = 64;
+  // 4th source row, columns 5 and 6. Three people per source shape
+  // are appended after the original sheet, never overwriting its 64 frames.
+  const PLAYER_SKIN={light:0xe4b5a5,mid:0xd2a394,shade:0xb56a68};
+  const HUMAN_BASE_VARIANTS=[
+    {sourceIndex:28,face:{
+      0x8eae7e:PLAYER_SKIN.light,0x7f9b7f:PLAYER_SKIN.mid,0x729261:PLAYER_SKIN.mid,
+      0x81ab82:PLAYER_SKIN.mid,0x67755c:PLAYER_SKIN.shade,0xa6b184:PLAYER_SKIN.light,
+      0x587662:PLAYER_SKIN.shade,0xd8c191:0xe3d9bd
+    },handTop:18,hands:{
+      0x81ab82:PLAYER_SKIN.mid,0xbbbe93:PLAYER_SKIN.light,0xa6b184:PLAYER_SKIN.light,
+      0x8eae7e:PLAYER_SKIN.light,0x5e7c59:PLAYER_SKIN.shade
+    }},
+    {sourceIndex:29,face:{
+      0x91a572:PLAYER_SKIN.light,0x7a945a:PLAYER_SKIN.mid,0x5e7c59:PLAYER_SKIN.shade,
+      0x6d865d:PLAYER_SKIN.mid,0x67755c:PLAYER_SKIN.shade,0x587662:PLAYER_SKIN.shade,
+      0xbbbe93:PLAYER_SKIN.light,0xa6b184:PLAYER_SKIN.mid,
+      0xd8c191:0xe3d9bd,0xffe29b:0xefeee4
+    },handTop:23,hands:{
+      0x7b9684:PLAYER_SKIN.light,0x6da495:PLAYER_SKIN.light,
+      0x753d3e:PLAYER_SKIN.shade,0x5f3536:PLAYER_SKIN.mid
+    }}
+  ];
+  // 64 and 65 are the existing skin-only versions. The other four
+  // preserve their exact skin, eye and alpha pixels and use only colors
+  // already present in the shared town, zombie and player source palette.
+  const HUMAN_VARIANTS=[
+    ...HUMAN_BASE_VARIANTS,
+    // Person 1: dark brown hair, muted sage shirt, charcoal trousers.
+    {...HUMAN_BASE_VARIANTS[0],hair:{
+      0xa4644c:0x634a45,0x8e6046:0x4c342f,0x753d3e:0x45372d,
+      0x5f3536:0x3a2b28,0x7d514b:0x553d39,0x6c4d4d:0x45372d
+    },shirt:{
+      0xe3d9bd:0xb5bcab,0xc5caae:0x939e93,0x6b9880:0x74807a,
+      0x81ab82:0x74807a,0x753d3e:0x4a5461,0x5f3536:0x313942
+    },trousers:{0x435c6d:0x44474d,0x436b82:0x5c5f63}},
+    // Person 1: silver-gray hair, slate-blue shirt, dark navy trousers.
+    {...HUMAN_BASE_VARIANTS[0],hair:{
+      0xa4644c:0x99968d,0x8e6046:0x767570,0x753d3e:0x53534f,
+      0x5f3536:0x34343a,0x7d514b:0x767570,0x6c4d4d:0x53534f
+    },shirt:{
+      0xe3d9bd:0x929da7,0xc5caae:0x697684,0x6b9880:0x4a5461,
+      0x81ab82:0x4a5461,0x753d3e:0x62503e,0x5f3536:0x45372d
+    },trousers:{0x435c6d:0x1f2e40,0x436b82:0x34506a}},
+    // Person 2: dark charcoal hair, warm beige shirt, brown trousers.
+    {...HUMAN_BASE_VARIANTS[1],hair:{
+      0xa4644c:0x44474d,0x8e6046:0x33353c,0xc28a53:0x5c5f63,
+      0x753d3e:0x25262d,0x7d514b:0x33353c,0x7a5f4a:0x44474d,
+      0x5f3536:0x17171d
+    },shirt:{
+      0x9bd3d6:0xcdb589,0x7ab7c8:0xb39265,0xe3d9bd:0xebe6d4,0xefeee4:0xebe6d4,
+      0xc5caae:0xa8a090,0xbbbe93:0xbdb8aa,0x7b9684:0x7d766a,
+      0x587662:0x7d766a,0x753d3e:0x34506a,0x3f4b55:0x62503e,0x3e373d:0x45372d,
+      0x6da495:0xa8a090
+    },trousers:{0x3f4b55:0x45372d,0x436b82:0x62503e}},
+    // Person 2: light brown hair, subdued brick shirt, charcoal-blue trousers.
+    {...HUMAN_BASE_VARIANTS[1],hair:{
+      0xa4644c:0x806a51,0x8e6046:0x62503e,0xc28a53:0xa08766,
+      0x753d3e:0x45372d,0x7d514b:0x62503e,0x7a5f4a:0x806a51,
+      0x5f3536:0x45372d
+    },shirt:{
+      0x9bd3d6:0x8f4f3d,0x7ab7c8:0x7d514b,0xe3d9bd:0xb06f55,0xefeee4:0xb06f55,
+      0xc5caae:0x8f4f3d,0xbbbe93:0x8f4f3d,0x7b9684:0x6c4d4d,
+      0x587662:0x6c4d4d,0x753d3e:0x313942,0x3f4b55:0x45372d,0x3e373d:0x34343a,
+      0x6da495:0x7d514b
+    },trousers:{0x3f4b55:0x313942,0x436b82:0x4a5461}}
+  ];
+  const ZOMBIE_COUNT=ORIGINAL_ZOMBIE_COUNT+HUMAN_VARIANTS.length;
+  let zombieSpriteSheet;
   const ZOMBIE_KNOCKBACK_DISTANCE = 6; // 논리 픽셀, 기본 출력에서 최대 18px
   const ZOMBIE_KNOCKBACK_MS = 140;
   const ZOMBIE_HIT_FLASH_MS = 65;
@@ -170,6 +348,13 @@
     0,8,6,8,2,5,4,7, 0,0,0,7,0,8,6,2,
     0,5,8,3,3,1,5,6, 8,0,0,2,2,1,0,5
   ];
+
+  // Special movement types also own their base speed; the stage chooses
+  // the type, never the speed. Preserve their distinct existing motions.
+  const SPECIAL_ZOMBIE_TYPES=Object.freeze({
+    elite:Object.freeze({...ZOMBIE_TYPES[ZOMBIE_TYPE_BY_SPRITE[47]],name:'강화',speed:5}),
+    jumper:Object.freeze({...ZOMBIE_TYPES[ZOMBIE_TYPE_BY_SPRITE[53]],name:'점프',speed:12})
+  });
 
   // 원본 64종의 실루엣 기준: 몸통 0~25행, 좌우 다리 26~29행.
   // 두 다리는 서로 다른 의상, 색, 신발 모양을 가진 원본 픽셀로 따로 구성한다.
@@ -579,6 +764,44 @@
     }
   }
 
+  function recolorHumanVariantPixels(data,variant){
+    // Skin/eye mappings always take priority; optional hair and garment
+    // mappings are restricted to their native pixel regions. No silhouettes,
+    // facial expression, shoes, outline or transparency are regenerated.
+    for(let y=0;y<ZOMBIE_SIZE;y++)for(let x=0;x<ZOMBIE_SIZE;x++){
+      const i=(y*ZOMBIE_SIZE+x)*4;
+      if(!data[i+3])continue;
+      const skin=y>=7&&y<=16?variant.face:
+        y>=variant.handTop&&y<=24&&(x<=10||x>=21)?variant.hands:null;
+      const hair=y<=10||y<=13&&(x<=11||x>=20)?variant.hair:null;
+      const garment=y>=17&&y<=23?variant.shirt:y>=24&&y<=27?variant.trousers:null;
+      const key=(data[i]<<16)|(data[i+1]<<8)|data[i+2];
+      const rgb=skin?.[key]??hair?.[key]??garment?.[key];
+      if(rgb===undefined)continue;
+      data[i]=rgb>>16;data[i+1]=(rgb>>8)&255;data[i+2]=rgb&255;
+    }
+    return data;
+  }
+  function buildHumanVariantSheet(source){
+    const atlas=document.createElement('canvas');
+    atlas.width=ZOMBIE_SHEET_COLS*ZOMBIE_SIZE;
+    atlas.height=Math.ceil(ZOMBIE_COUNT/ZOMBIE_SHEET_COLS)*ZOMBIE_SIZE;
+    const g=atlas.getContext('2d');g.imageSmoothingEnabled=false;
+    // Keep the actual loaded PNG and all its pixels intact; the derived
+    // canvas alone has a new ninth row.
+    g.drawImage(source,0,0);
+    for(const [i,variant] of HUMAN_VARIANTS.entries()){
+      const original=variant.sourceIndex,dest=ORIGINAL_ZOMBIE_COUNT+i;
+      const sx=original%ZOMBIE_SHEET_COLS*ZOMBIE_SIZE,sy=Math.floor(original/ZOMBIE_SHEET_COLS)*ZOMBIE_SIZE;
+      const dx=dest%ZOMBIE_SHEET_COLS*ZOMBIE_SIZE,dy=Math.floor(dest/ZOMBIE_SHEET_COLS)*ZOMBIE_SIZE;
+      g.drawImage(source,sx,sy,ZOMBIE_SIZE,ZOMBIE_SIZE,dx,dy,ZOMBIE_SIZE,ZOMBIE_SIZE);
+      const frame=g.getImageData(dx,dy,ZOMBIE_SIZE,ZOMBIE_SIZE);
+      recolorHumanVariantPixels(frame.data,variant);
+      g.putImageData(frame,dx,dy);
+    }
+    return atlas;
+  }
+
   function buildZombieWalkAtlas(poses) {
     // 원본 PNG는 수정하지 않고 8개의 32×32 걷기 자세를 메모리에서 생성.
     const atlas = document.createElement('canvas');
@@ -604,19 +827,19 @@
           if (offset > 0) {
             // 아래로 내딛는 다리는 윗부분의 원본 픽셀로 연결하여 틈이 생기지 않게 한다.
             for (let extra = 0; extra < offset; extra++) {
-              frameCtx.drawImage(sheets.zombies,
+              frameCtx.drawImage(zombieSpriteSheet||sheets.zombies,
                 sx + lx, sy + TORSO_HEIGHT, LEG_WIDTH, 1,
                 sx + lx, dy + TORSO_HEIGHT + extra, LEG_WIDTH, 1);
             }
           }
 
-          frameCtx.drawImage(sheets.zombies,
+          frameCtx.drawImage(zombieSpriteSheet||sheets.zombies,
             sx + lx, sy + TORSO_HEIGHT, LEG_WIDTH, LEG_HEIGHT,
             sx + lx, dy + legY, LEG_WIDTH, LEG_HEIGHT);
         }
 
         // 몸통, 얼굴, 팔 및 옷의 원본 투명도와 색을 그대로 유지.
-        frameCtx.drawImage(sheets.zombies,
+        frameCtx.drawImage(zombieSpriteSheet||sheets.zombies,
           sx, sy, ZOMBIE_SIZE, TORSO_HEIGHT,
           sx, dy, ZOMBIE_SIZE, TORSO_HEIGHT);
       }
@@ -628,17 +851,76 @@
   function getZombieLayout(topRows) {
     if (zombieLayouts.has(topRows)) return zombieLayouts.get(topRows);
     if(fixedStage()){
+      if(escortStage()){
+        const entries=stageNine?STAGE_NINE_LAYOUT:STAGE_SEVEN_LAYOUT.map(([x,y],slot)=>({x,y,sprite:STAGE_SEVEN_SPRITES[slot]}));
+        const layout=entries.map(({x,y,sprite,goal},slot)=>{
+          const z=createZombie(x-ZOMBIE_SIZE/2,y,sprite,slot);
+          return Object.assign(z,{escortWalker:true,walkDirection:1,active:true,hp:STAGE_ONE_HP,maxHp:STAGE_ONE_HP,
+            ...(stageNine&&goal!=null?{approachX:goal,approachY:70}:{})});
+        });
+        zombieLayouts.set(topRows,layout);
+        return layout;
+      }
+      if(stageEight){
+        const layout=[],roadTop=topRows*TILE;
+        for(const {sprite,x,y,goal} of STAGE_EIGHT_NORMAL_LAYOUT){
+          const z=createZombie(x-ZOMBIE_SIZE/2,y,sprite,layout.length);
+          layout.push(Object.assign(z,{hp:STAGE_ONE_HP,maxHp:STAGE_ONE_HP,active:true,
+            approachX:goal,approachY:roadTop-125}));
+        }
+        for(const [i,x] of [276,364].entries()){
+          const z=createZombie(x-ZOMBIE_SIZE/2,-34-i*8,STAGE_FIVE_ELITE_SPRITE,layout.length,'elite');
+          layout.push(Object.assign(z,{elite:true,awakened:false,reachedDefense:false,
+            hp:STAGE_FIVE_ELITE_HP,maxHp:STAGE_FIVE_ELITE_HP,active:true}));
+        }
+        for(const [i,index] of STAGE_SIX_JUMP_SPRITES.entries()){
+          const z=createZombie(288+i*64-ZOMBIE_SIZE/2,-42,index,layout.length,'jumper');
+          layout.push(Object.assign(z,{jumper:true,hp:STAGE_SIX_JUMP_HP,maxHp:STAGE_SIX_JUMP_HP,
+            active:false,enterAt:i?52000:38000,jumpHeight:0,jumpDirection:1,jumpWait:i?.52:.2}));
+        }
+        zombieLayouts.set(topRows,layout);
+        return layout;
+      }
+      if(stageSix){
+        const layout=STAGE_SIX_LAYOUT.map(({x,y,jumper},slot)=>{
+          const z=createZombie(x-ZOMBIE_SIZE/2,y,jumper??STAGE_FIVE_ELITE_SPRITE,slot,jumper!==undefined?'jumper':'elite');
+          if(jumper!==undefined)Object.assign(z,{jumper:true,hp:STAGE_SIX_JUMP_HP,maxHp:STAGE_SIX_JUMP_HP,
+            active:true,jumpHeight:0,jumpDirection:1,jumpWait:jumper===STAGE_SIX_JUMP_SPRITES[0]?.2:.52});
+          else Object.assign(z,{elite:true,awakened:false,reachedDefense:false,
+            hp:STAGE_FIVE_ELITE_HP,maxHp:STAGE_FIVE_ELITE_HP,active:true});
+          return z;
+        });
+        zombieLayouts.set(topRows,layout);
+        return layout;
+      }
+      // Stage five mixes six plain zombies with two of the same elite sprite.
+      // Eight separated lanes, staggered elite arrival, no respawns.
+      if(stageFive){
+        const normals=STAGE_FIVE_SPRITES.slice(0,6);
+        const eliteSlots=[1,6];
+        const layout=Array.from({length:8},(_,slot)=>{
+          const elite=eliteSlots.includes(slot);
+          const index=elite?STAGE_FIVE_ELITE_SPRITE:normals.shift();
+          const z=createZombie(102+slot*58-16+(Math.random()-.5)*8,elite?(slot===1?40:4):4+Math.random()*48,index,slot,elite?'elite':null);
+          const hp=elite?STAGE_FIVE_ELITE_HP:STAGE_ONE_HP;
+          Object.assign(z,{elite,awakened:false,reachedDefense:false,hp,maxHp:hp,active:true});
+          return z;
+        });
+        zombieLayouts.set(topRows,layout);
+        return layout;
+      }
       // Fixed group of plain sprites, no blue-fire zombie or respawns.
       const indices=(stageFour?STAGE_FOUR_SPRITES:stageThree?STAGE_THREE_SPRITES:stageTwo?STAGE_TWO_SPRITES:STAGE_ONE_SPRITES).slice();
-      for(let i=indices.length-1;i>0;i--){
-        const j=Math.floor(Math.random()*(i+1));
-        [indices[i],indices[j]]=[indices[j],indices[i]];
-      }
       if(stageFour){
         const layout=indices.map((index,slot)=>{
-          const wave=Math.floor(slot/2),row=slot%2;
-          const z=createZombie(STAGE_FOUR_LANES[wave%2?3:1]-ZOMBIE_SIZE/2,72-wave*80-row*32,index,slot);
-          Object.assign(z,{hp:STAGE_ONE_HP,maxHp:STAGE_ONE_HP,active:true,speed:STAGE_ONE_SPEED});
+          const group=STAGE_FOUR_GROUPS[Math.floor(slot/2)],row=slot%2;
+          const z=createZombie(group.xs[row]-ZOMBIE_SIZE/2,0,index,slot);
+          // Preserve stage four's established wave timing at the shard lane
+          // without changing the zombie's type-specific walking speed.
+          const contactY=topRows*TILE+(ROWS-topRows-BOTTOM_ROWS)*8-29-2;
+          const plannedY=group.frontY-row*group.gap;
+          z.y=contactY-((contactY-plannedY)/5+STAGE_FOUR_SETUP_SECONDS)*z.type.speed;
+          Object.assign(z,{hp:STAGE_ONE_HP,maxHp:STAGE_ONE_HP,active:true});
           return z;
         });
         zombieLayouts.set(topRows,layout);
@@ -648,8 +930,7 @@
         const layout=indices.map((index,slot)=>{
           const lane=STAGE_THREE_LANES[Math.floor(slot/2)],front=slot%2===0;
           const z=createZombie(lane.x-ZOMBIE_SIZE/2,front?52:4,index,slot);
-          Object.assign(z,{hp:STAGE_ONE_HP,maxHp:STAGE_ONE_HP,active:true,
-            speed:front&&lane.fastFront?STAGE_ONE_FAST_SPEED:STAGE_ONE_SPEED});
+          Object.assign(z,{hp:STAGE_ONE_HP,maxHp:STAGE_ONE_HP,active:true});
           return z;
         });
         zombieLayouts.set(topRows,layout);
@@ -659,17 +940,9 @@
         const x=(WIDTH-ZOMBIE_SIZE)/2+(slot-(indices.length-1)/2)*36+(Math.random()-.5)*10;
         const y=4+Math.random()*48;
         const z=createZombie(x,y,index,slot);
-        Object.assign(z,{hp:STAGE_ONE_HP,maxHp:STAGE_ONE_HP,active:true,
-          speed:slot<2?STAGE_ONE_FAST_SPEED:STAGE_ONE_SPEED});
+        Object.assign(z,{hp:STAGE_ONE_HP,maxHp:STAGE_ONE_HP,active:true});
         return z;
       });
-      // Randomize which two lanes contain the faster zombies, independently of sprite.
-      const lanes=layout.map(z=>({x:z.x,y:z.y}));
-      for(let i=lanes.length-1;i>0;i--){
-        const j=Math.floor(Math.random()*(i+1));
-        [lanes[i],lanes[j]]=[lanes[j],lanes[i]];
-      }
-      layout.forEach((z,i)=>Object.assign(z,lanes[i]));
       zombieLayouts.set(topRows,layout);
       return layout;
     }
@@ -704,8 +977,9 @@
   // 원본 시트에서 뇌가 드러난 좀비: 파랑불꽃 좀비
   const BLUE_FIRE_SPRITES = new Set([17, 22, 35, 55, 56]);
 
-  function createZombie(x, y, index, slot = index) {
-    const type = ZOMBIE_TYPES[ZOMBIE_TYPE_BY_SPRITE[index]];
+  function createZombie(x, y, index, slot = index, specialType = null) {
+    const baseIndex=HUMAN_VARIANTS[index-ORIGINAL_ZOMBIE_COUNT]?.sourceIndex??index;
+    const type = SPECIAL_ZOMBIE_TYPES[specialType]??ZOMBIE_TYPES[ZOMBIE_TYPE_BY_SPRITE[baseIndex]];
     return {
       x, y, index, slot, type, hp: 5, maxHp:5,
       blueFire: BLUE_FIRE_SPRITES.has(index) ? { dousedUntil: 0, relit: false } : null,
@@ -824,23 +1098,211 @@
     return desired;
   }
 
+  function eliteZigzagDelta(z,seconds) {
+    // Start a fresh lateral lane at the actual post-impact position.
+    // Both elites start in opposite directions and turn at real endpoints.
+    if(z.awakenZigCenter==null||Math.abs(z.x-z.awakenZigCenter)>ELITE_ZIG_SPAN+.01){
+      z.awakenZigCenter=clamp(z.x,ELITE_ZIG_SPAN,WIDTH-ZOMBIE_SIZE-ELITE_ZIG_SPAN);
+      z.awakenZigDirection=z.slot%2?-1:1;
+    }
+    let target=z.awakenZigCenter+z.awakenZigDirection*ELITE_ZIG_SPAN;
+    if(Math.abs(target-z.x)<.01){
+      z.awakenZigDirection*=-1;
+      target=z.awakenZigCenter+z.awakenZigDirection*ELITE_ZIG_SPAN;
+    }
+    const dx=clamp(target-z.x,-ELITE_ZIG_SIDE_SPEED*seconds,ELITE_ZIG_SIDE_SPEED*seconds);
+    return {dx,dy:ELITE_ZIG_FORWARD_SPEED*seconds};
+  }
+
+  function jumpDust(z,id,time){
+    const asset=window.StageSixJumpAssets?.[id];
+    if(asset&&z.y+29>=0)combat.addEffect(asset,z.x+16,z.y+29,time);
+  }
+
+  function settleJump(z,time,landed=false){
+    if(z.jump)jumpDust(z,'landing',time);
+    z.jump=null;z.jumpHeight=0;
+    z.jumpWait=.44+Math.random()*.18;
+    // Only a completed leap begins a ground attack, not a forced landing
+    // from soccer or knockback. Use the existing single attack beat.
+    z.edgeAttack=landed&&z.y+29>=0?{start:time,lastImpact:-1,landing:true}:null;
+  }
+
+  function updateJumpZombie(z,time,seconds){
+    if(!z.jump){
+      z.jumpWait=Math.max(0,(z.jumpWait??0)-seconds);
+      if(z.edgeAttack?.landing||z.edgeAttack?.jumperDefense){
+        // Every natural touchdown has a single slam. At the bottom, follow
+        // it with a distinct single defense-line strike before turning up.
+        const a=z.edgeAttack;
+        if(a.lastImpact<0||time-a.start<SINGLE_ATTACK_MS)return;
+        if(a.landing&&z.y>=DEFENSE_EDGE_Y-.01&&z.jumpDirection>0){
+          z.edgeAttack={start:time,lastImpact:-1,jumperDefense:true};
+          return;
+        }
+        z.edgeAttack=null;
+      }
+      if(z.jumpWait>0||seconds<=0)return;
+      // Enter from above, then continue traversing the map in both vertical
+      // directions. Select a new random lateral endpoint for every leap;
+      // turn inward at the edges rather than stopping or teleporting.
+      if(z.y>=JUMP_ROAM_BOTTOM-.01)z.jumpDirection=-1;
+      else if(z.y<=JUMP_ROAM_TOP+.01)z.jumpDirection=1;
+      const lateral=(Math.random()<.5?-1:1)*(17+Math.random()*25);
+      let tx=clamp(z.x+lateral,0,WIDTH-ZOMBIE_SIZE);
+      if(Math.abs(tx-z.x)<8)tx=clamp(z.x-lateral,0,WIDTH-ZOMBIE_SIZE);
+      const distance=15+Math.random()*5,direction=z.jumpDirection??1;
+      const ty=direction>0?Math.min(JUMP_ROAM_BOTTOM,z.y+distance):Math.max(JUMP_ROAM_TOP,z.y-distance);
+      z.jump={age:0,duration:.82+Math.random()*.23,peak:15+Math.random()*7,
+        fromX:z.x,fromY:z.y,tx,ty};
+      jumpDust(z,'takeoff',time);
+    }
+    const j=z.jump;
+    j.age=Math.min(j.duration,j.age+seconds);
+    const t=j.age/j.duration;
+    // One continuous ground trajectory per leap. Elevation remains a
+    // separate ballistic visual coordinate with a short hittable landing.
+    const x=j.fromX+(j.tx-j.fromX)*t,y=j.fromY+(j.ty-j.fromY)*t;
+    const moved=props.moveBody(z,x-z.x,y-z.y,{time,minY:Math.min(JUMP_ROAM_TOP,z.y),maxY:JUMP_ROAM_BOTTOM});
+    z.walkDistance+=Math.hypot(moved.dx,moved.dy);
+    z.jumpHeight=4*j.peak*t*(1-t);
+    if(t>=1)settleJump(z,time,true);
+  }
+
+  const survivorOnscreen=h=>h.x+ZOMBIE_SIZE>0&&h.x<WIDTH;
+  function survivorContact(z,h){
+    if(h.escaped||h.hp<=0||(stageNine&&!survivorOnscreen(h)))return false;
+    const a=zombieFoot(z),b=zombieFoot(h);
+    return Math.abs(a.x-b.x)<=12&&Math.abs(a.y-b.y)<=8;
+  }
+  function nearbySurvivor(z){
+    return survivors.find(h=>!z.attackedSurvivors?.has(h)&&survivorContact(z,h));
+  }
+  function canThreatenSurvivor(z,time){
+    return z.hp>0&&!z.escaped&&!z.bananaSlip&&!z.knockback&&time>=(z.hitFlashUntil||0)&&!props.glassHopPose(z,time);
+  }
+  function updateStageSevenSurvivors(time,delta){
+    for(const h of survivors){
+      if(h.escaped||h.hp<=0||invasionElapsed<h.waitUntil)continue;
+      // A survivor keeps crossing through contact and damage feedback.
+      // Neither the attacker nor hit reactions may block the route.
+      const [tx,ty]=h.route[h.routeStep];
+      const foot=zombieFoot(h),dx=tx-foot.x,dy=ty-foot.y,d=Math.hypot(dx,dy);
+      h.previousFoot=foot;
+      const distance=Math.min(d,h.speed*delta/1000);
+      if(d>1e-8){
+        h.x+=dx/d*distance;h.y+=dy/d*distance;h.walkDistance+=distance;
+      }
+      if(d<=distance+1e-8){
+        if(++h.routeStep===h.route.length){
+          h.escaped=true;missionSurvivors++;
+          if(finishGame(time))return;
+        }
+      }
+    }
+  }
+  function damageSurvivor(h,time,amount,cause,x=h.x+16,y=h.y+22,contact=false){
+    if(gameOver||h.escaped||(stageNine&&!survivorOnscreen(h))||time<(h.hurtUntil??-Infinity))return false;
+    // Humans share the protagonist's HP and hazard damage/cooldown.
+    // No knockback or hit stop may interrupt an escort route.
+    h.hp=health;
+    if(!combat.damageZombie(h,amount,x,y,time,{cause,contact}))return false;
+    h.hurtUntil=time+PLAYER_DAMAGE_COOLDOWN;
+    return loseHealth(amount,time);
+  }
+  function hurtSurvivor(h,z,time){
+    const a=zombieFoot(z),b=zombieFoot(h);
+    return damageSurvivor(h,time,SURVIVOR_ZOMBIE_DAMAGE,'zombie',(a.x+b.x)/2,(a.y+b.y)/2-8,true);
+  }
+  function updateStageSevenAttacks(time){
+    for(const z of getZombieLayout(activeTopRows)){
+      // Re-arm only after fully separating; overlapping feet cannot
+      // produce repeated hits. A later, genuinely new encounter can.
+      if(z.attackedSurvivors){
+        const a=zombieFoot(z);
+        for(const h of z.attackedSurvivors){
+          const b=zombieFoot(h);
+          if(h.escaped||Math.abs(a.x-b.x)>24||Math.abs(a.y-b.y)>16)z.attackedSurvivors.delete(h);
+        }
+      }
+      if(!canThreatenSurvivor(z,time)){z.edgeAttack=null;continue;}
+      // Finish the single swing visually, but resume walking immediately
+      // after the impact.
+      if(z.edgeAttack?.lastImpact>=0){
+        if(time-z.edgeAttack.start<430)continue;
+        z.edgeAttack=null;
+      }
+      const h=nearbySurvivor(z);
+      if(!h){z.edgeAttack=null;continue;}
+      if(z.edgeAttack?.target!==h){
+        z.edgeAttack={start:time+180+(z.slot*137)%500,lastImpact:-1,target:h};
+      }
+      const age=time-z.edgeAttack.start;
+      if(age<DEFENSE_STRIKE_TIMES[0])continue;
+      z.edgeAttack.lastImpact=0;
+      (z.attackedSurvivors??=new Set()).add(h);
+      GameRendering.markActionFeedback(z,'attack',time);
+      hurtSurvivor(h,z,time);
+      if(gameOver)return;
+    }
+  }
+
   function updateZombieWalk(time, delta) {
     const zombies = getZombieLayout(activeTopRows);
     const roadTop = activeTopRows * TILE;
     const roadBottom = (activeTopRows + activeRoadRows) * TILE;
     invasionElapsed += delta;
     const seconds = delta / 1000;
-    if(fixedStage()){
-      // Walk straight down to the HP strip; defeated enemies are never replenished.
-      const bottom=DEFENSE_EDGE_Y;
+    if(escortStage()){
       for(const z of zombies){
         if(z.hp<=0||z.escaped)continue;
         z.previousFoot=zombieFoot(z);
         if(z.knockback||time<(z.hitFlashUntil||0)||props.glassHopPose(z,time))continue;
         if(props.updateBananaSlip(z,time,delta))continue;
+        if(nearbySurvivor(z))continue;
+        let dx=0,dy=z.walkDirection*z.speed*seconds;
+        if(stageNine&&z.approachX!=null&&z.y>=-32&&z.y<z.approachY){
+          // Staggered entrances fan in from different upper lanes, then
+          // resume straight downward motion at the same type-owned speed.
+          const angle=clamp(Math.atan2(z.approachX-(z.x+16),Math.max(1,z.approachY-z.y)),-.48,.48);
+          dx=Math.sin(angle)*z.speed*seconds;dy=Math.cos(angle)*z.speed*seconds;
+        }
+        const moved=props.moveBody(z,dx,dy,{time,minY:Math.min(-32,z.y),maxY:HEIGHT-HP_HEIGHT});
+        z.walkDistance+=Math.hypot(moved.dx,moved.dy);
+        if(z.y>=HEIGHT-HP_HEIGHT)z.escaped=true;
+        else props.triggerBanana(z,z.previousFoot,zombieFoot(z));
+      }
+      return;
+    }
+    if(fixedStage()){
+      // Fixed-stage enemies never respawn. Walkers advance to the HP
+      // strip, elites awaken after the first hit, and jumpers strike on landing.
+      const bottom=DEFENSE_EDGE_Y;
+      for(const z of zombies){
+        if(z.hp<=0||z.escaped)continue;
+        if(z.enterAt!=null&&!z.active){
+          if(invasionElapsed<z.enterAt)continue;
+          z.active=true;
+        }
+        z.previousFoot=zombieFoot(z);
+        if(z.knockback||time<(z.hitFlashUntil||0)||props.glassHopPose(z,time))continue;
+        if(z.jumper){updateJumpZombie(z,time,seconds);continue;}
+        if(props.updateBananaSlip(z,time,delta))continue;
         // Offscreen single-file entrants may advance naturally toward y=0.
-        const moved=props.moveBody(z,0,z.speed*seconds,{time,minY:Math.min(0,z.y),maxY:bottom});
-        z.walkDistance+=Math.abs(moved.dy);
+        // Do not continue lateral travel once the elite has reached defense.
+        const zigzag=(stageFive||stageSix||stageEight)&&z.elite&&z.awakened&&z.y<bottom-.01;
+        let motion=zigzag?eliteZigzagDelta(z,seconds):{dx:0,dy:z.speed*seconds};
+        if(stageEight&&z.approachX!=null&&z.y<z.approachY){
+          // Aim diagonally toward a distinct point, conserving the shared
+          // type's full walking speed. The pack never locks to one x.
+          const dx=z.approachX-(z.x+16),dy=Math.max(1,z.approachY-z.y);
+          const angle=clamp(Math.atan2(dx,dy),-.48,.48),distance=z.speed*seconds;
+          motion={dx:Math.sin(angle)*distance,dy:Math.cos(angle)*distance};
+        }
+        const {dx,dy}=motion;
+        const moved=props.moveBody(z,dx,dy,{time,minY:Math.min(0,z.y),maxY:bottom});
+        z.walkDistance+=Math.hypot(moved.dx,moved.dy);
+        markEliteDefenseArrival(z);
         props.triggerBanana(z,z.previousFoot,zombieFoot(z));
       }
       return;
@@ -904,20 +1366,63 @@
   function defenseAttackPose(z,time){
     if(!z.edgeAttack)return null;
     const age=time-z.edgeAttack.start;
-    if(age<0||age>=860)return null;
+    if(age<0||age>=(z.edgeAttack.target||z.edgeAttack.landing||z.edgeAttack.jumperDefense?SINGLE_ATTACK_MS:2*SINGLE_ATTACK_MS))return null;
     // Native whole-body shove: draw back, accelerate down into the strip,
     // then recoil once. Each 430ms beat contacts at 220ms.
-    const t=age%430;
+    const t=age%SINGLE_ATTACK_MS;
     const dy=t<150?-3*(1-(1-t/150)**2):
       t<220?-3+5*((t-150)/70)**2:
       t<280?2-3*((t-220)/60):
       -1*(1-(t-280)/150);
+    if(z.edgeAttack.target){
+      const a=zombieFoot(z),b=zombieFoot(z.edgeAttack.target);
+      const dx=b.x-a.x,vy=b.y-a.y,len=Math.hypot(dx,vy)||1;
+      return {rotation:0,offsetX:Math.round(dy*dx/len),offsetY:Math.round(dy*vy/len)};
+    }
     return {rotation:0,offsetX:0,offsetY:Math.round(dy)};
   }
 
+  function markEliteDefenseArrival(z){
+    if(z.elite&&z.hp>0&&z.y>=DEFENSE_EDGE_Y-.01)z.reachedDefense=true;
+  }
+
+  // Stage 6 elites use the same original first-hit transformation as
+  // Stage 5, including when a bottle or a glass patch deals that first hit.
+  function damageWithEliteAwakening(z,damage,x,y,time,options){
+    const awakening=z.elite&&!z.awakened;
+    markEliteDefenseArrival(z);
+    if(!combat.damageZombie(z,damage,x,y,time,{...options,suppressBlood:awakening||options.suppressBlood}))return false;
+    if(awakening&&z.hp>0){
+      z.awakened=true;z.awakenedAt=time;z.awakenZigCenter=null;
+      z.speed=Math.hypot(ELITE_ZIG_SIDE_SPEED,ELITE_ZIG_FORWARD_SPEED);
+    }
+    return true;
+  }
   function updateDefenseAttacks(time){
     if(gameOver)return;
+    if(escortStage()){updateStageSevenAttacks(time);return;}
     for(const z of getZombieLayout(activeTopRows)){
+      markEliteDefenseArrival(z);
+      if(z.jumper){
+        // A completed landing slam and the additional bottom-line strike
+        // are separate attacks using the same defense HP damage cooldown.
+        if(z.hp<=0||z.escaped||!z.active||z.knockback||time<(z.hitFlashUntil||0)||z.jump){
+          z.edgeAttack=null;
+          continue;
+        }
+        const a=z.edgeAttack;
+        if(!a||(!a.landing&&!a.jumperDefense)||a.lastImpact>=0||time-a.start<DEFENSE_STRIKE_TIMES[0])continue;
+        if(a.jumperDefense&&z.y<DEFENSE_EDGE_Y-.01){z.edgeAttack=null;continue;}
+        a.lastImpact=0;
+        GameRendering.markActionFeedback(z,'attack',time);
+        combat.contactImpact(z.x+16,a.jumperDefense?HEIGHT-HP_HEIGHT-1:z.y+29,time);
+        if(time>=defenseHpNextHitAt){
+          defenseHpNextHitAt=time+DEFENSE_HP_COOLDOWN;
+          loseHealth(1,time);
+          if(gameOver)break;
+        }
+        continue;
+      }
       if(z.hp<=0||z.escaped||!z.active||z.knockback||time<(z.hitFlashUntil||0)||props.glassHopPose(z,time)||z.bananaSlip||z.y<DEFENSE_EDGE_Y-.01){
         z.edgeAttack=null;
         continue;
@@ -958,14 +1463,38 @@
     return atlas;
   }
 
+  // Native source-pixel hair mask for sheet index 47. Keep face, outline,
+  // clothes, dimensions and alpha intact; common palette grading still applies.
+  function buildAwakenedZombieAtlas(source){
+    const atlas=document.createElement('canvas');
+    atlas.width=source.width;atlas.height=source.height;
+    const g=atlas.getContext('2d');g.drawImage(source,0,0);
+    const sx=(STAGE_FIVE_ELITE_SPRITE%ZOMBIE_SHEET_COLS)*ZOMBIE_SIZE;
+    const sy=Math.floor(STAGE_FIVE_ELITE_SPRITE/ZOMBIE_SHEET_COLS)*ZOMBIE_SIZE;
+    const sheetHeight=Math.ceil(ZOMBIE_COUNT/ZOMBIE_SHEET_COLS)*ZOMBIE_SIZE;
+    for(let y0=sy;y0<atlas.height;y0+=sheetHeight){
+      const img=g.getImageData(sx,y0,32,32),d=img.data;
+      for(let y=4;y<=15;y++)for(let x=0;x<32;x++){
+        if(y===15&&x>11&&x<20)continue; // lower face/mouth
+        const i=(y*32+x)*4;
+        if(!d[i+3])continue;
+        const key=(d[i]<<16)|(d[i+1]<<8)|d[i+2];
+        const rgb=key===0x753d3e?(y<=6?[238,213,122]:[214,178,60]):
+          key===0x5f3536?[176,140,34]:null;
+        if(rgb){d[i]=rgb[0];d[i+1]=rgb[1];d[i+2]=rgb[2];}
+      }
+      g.putImageData(img,sx,y0);
+    }
+    return atlas;
+  }
   function snapshotZombieDeath(zombie,time){
     const sx=zombie.index%ZOMBIE_SHEET_COLS*ZOMBIE_SIZE,baseY=Math.floor(zombie.index/ZOMBIE_SHEET_COLS)*ZOMBIE_SIZE;
     const pose=Math.floor(zombie.walkDistance/zombie.type.stride*WALK_POSES.length)%WALK_POSES.length;
     const sy=baseY+pose*Math.ceil(ZOMBIE_COUNT/ZOMBIE_SHEET_COLS)*ZOMBIE_SIZE;
     const force=zombie.deathDirection||{dx:0,dy:0};
     return ZombieDeathEffects.snapshot({x:zombie.x,y:zombie.y,index:zombie.index,
-      source:zombieWalkAtlas,sx,sy,
-      headSource:deathHeadAtlas,headRect:{x:sx,y:baseY,width:32,height:18},
+      source:zombie.awakened?(awakenedZombieWalkAtlas||zombieWalkAtlas):zombieWalkAtlas,sx,sy,
+      headSource:zombie.awakened?(awakenedDeathHeadAtlas||deathHeadAtlas):deathHeadAtlas,headRect:{x:sx,y:baseY,width:32,height:18},
       dx:force.dx,dy:force.dy},time);
   }
 
@@ -978,8 +1507,8 @@
     {assetId:'blood_hit_5',pause:0}
   ]);
   function zombieBleedTier(z){
-    if(!(z.hp>0&&z.maxHp>0)||z.hp>=z.maxHp)return null;
-    const ratio=z.hp/z.maxHp;
+    if(z.suppressBleeding||!(z.hp>0&&z.maxHp>0)||z.hp>=z.maxHp)return null;
+    const ratio=z.human&&z.firstDamageAt!==undefined?health/MAX_HP:z.hp/z.maxHp;
     return ZOMBIE_BLEED_TIERS[ratio>=.75?0:ratio>=.5?1:ratio>=.25?2:3];
   }
   function selectZombieBloodAsset(z,assets){
@@ -1010,13 +1539,32 @@
       sortGroundY:z.y+30,sortOrder:1});
   }
 
+  function submitAwakening(renderer,z,time){
+    if(!z.awakened||z.hp<=0||z.escaped)return;
+    const assets=window.StageFiveAwakenAssets;
+    if(!assets)return;
+    const age=time-z.awakenedAt;
+    for(const [id,loop] of [['aura',true],['burst',false]]){
+      const asset=assets[id];
+      if(!asset?.image)continue;
+      const raw=Math.floor(age*asset.fps/1000);
+      if(raw<0||(!loop&&raw>=asset.frames))continue;
+      const frame=loop?raw%asset.frames:raw;
+      renderer.submit({assetType:loop?'zombie-awaken-aura':'zombie-awaken-fx',source:asset.image,
+        sourceRect:{x:frame%asset.columns*asset.w,y:Math.floor(frame/asset.columns)*asset.h,width:asset.w,height:asset.h},
+        x:z.x+16,y:z.y+29,anchorX:asset.anchor[0],anchorY:asset.anchor[1],
+        sortGroundY:z.y+30,sortOrder:loop?-1:2});
+    }
+  }
   function submitZombies(renderer, time) {
     const sheetHeight = Math.ceil(ZOMBIE_COUNT / ZOMBIE_SHEET_COLS) * ZOMBIE_SIZE;
-    for (const zombie of getZombieLayout(activeTopRows)) {
+    for (const zombie of [...getZombieLayout(activeTopRows),...survivors]) {
       const { x, y, index, type, walkDistance, hp, knockback, escaped, hitFlashUntil = 0 } = zombie;
+      if(stageNine&&zombie.human&&!survivorOnscreen(zombie))continue;
       if (!zombie.manholeFall&&(escaped || zombie.deathFinished || hp <= 0 && !knockback && time >= hitFlashUntil || y + ZOMBIE_SIZE <= 0)) continue;
       const hop=props.glassHopPose(zombie,time);
-      const pose = hop?.walkPose??Math.floor(walkDistance / type.stride * WALK_POSES.length) % WALK_POSES.length;
+      const jumpHeight=zombie.jumpHeight||0;
+      const pose = hop?.walkPose??(jumpHeight>0?(zombie.slot%2?2:6):Math.floor(walkDistance / type.stride * WALK_POSES.length) % WALK_POSES.length);
       const sx = (index % ZOMBIE_SHEET_COLS) * ZOMBIE_SIZE;
       const sy = Math.floor(index / ZOMBIE_SHEET_COLS) * ZOMBIE_SIZE + pose * sheetHeight;
       if(zombie.manholeFall){
@@ -1035,7 +1583,8 @@
           groundOpening:{x:f.x,y:f.y,rx:f.rx,ry:f.ry}});
         continue;
       }
-      const bodyAtlas = time < (zombie.sootUntil || 0) ? zombieSootAtlas : zombieWalkAtlas;
+      const bodyAtlas = zombie.awakened?(awakenedZombieWalkAtlas||zombieWalkAtlas):time < (zombie.sootUntil || 0) ? zombieSootAtlas : zombieWalkAtlas;
+      submitAwakening(renderer,zombie,time);
       const feedback=GameRendering.actionFeedback(zombie,time);
       const attack=hop||(hp>0&&!knockback&&time>=hitFlashUntil?defenseAttackPose(zombie,time):null);
       if(attack){
@@ -1060,9 +1609,9 @@
       renderer.submit({
         assetType: 'zombie', feedback, source: bodyAtlas,
         sourceRect: { x: sx, y: sy, width: ZOMBIE_SIZE, height: ZOMBIE_SIZE },
-        x, y, width: ZOMBIE_SIZE, height: ZOMBIE_SIZE,sortGroundY:y+30
+        x, y, width: ZOMBIE_SIZE, height: ZOMBIE_SIZE,offsetY:jumpHeight?-Math.round(jumpHeight):0,shadowLift:jumpHeight,sortGroundY:y+30
       });
-      submitZombieBleeding(renderer,zombie,time,null);
+      submitZombieBleeding(renderer,zombie,time,jumpHeight?{offsetY:-Math.round(jumpHeight)}:null);
     }
   }
 
@@ -1093,7 +1642,7 @@
       y: Math.floor(zombie.index / ZOMBIE_SHEET_COLS) * ZOMBIE_SIZE,
       width: ZOMBIE_SIZE, height: ZOMBIE_SIZE
     };
-    const { bounds } = assetStyles.frame('zombie', sheets.zombies, sourceRect);
+    const { bounds } = assetStyles.frame('zombie', zombieSpriteSheet||sheets.zombies, sourceRect);
     return {
       left: zombie.x + bounds.left, right: zombie.x + bounds.right,
       top: zombie.y + bounds.top, bottom: zombie.y + bounds.bottom
@@ -1104,7 +1653,7 @@
     // All hits use the same lower-torso blood origin above the HP strip.
     return {
       x: zombie.x + Math.max(13, Math.min(19, hitX - zombie.x)),
-      y: zombieBodyBloodY(zombie)
+      y: zombieBodyBloodY(zombie,-Math.round(zombie.jumpHeight||0))
     };
   }
 
@@ -1116,20 +1665,22 @@
 
   function startZombieKnockback(zombie, dx, dy, time, distance = ZOMBIE_KNOCKBACK_DISTANCE, duration = ZOMBIE_KNOCKBACK_MS) {
     if (zombie.escaped) return;
+    if(zombie.jumper&&(zombie.jump||zombie.edgeAttack?.landing||zombie.edgeAttack?.jumperDefense))settleJump(zombie,time);
     // 강한 차량/플레이어 충돌의 반동을 작은 공 충격으로 중간에 취소하지 않는다.
     if (zombie.knockback && zombie.knockback.distance > distance && zombie.hp > 0) return;
     zombie.knockback = { dx, dy, elapsed: 0, startedAt: time, distance, duration };
+    if(zombie.elite&&zombie.awakened)zombie.awakenZigCenter=null;
   }
 
   function moveZombieKnockback(zombie, dx, dy) {
     // 보도 경계에 갇히지 않게 전체 플레이 영역에서 실제 넉백을 적용.
     // Knockback also cannot move through a barricade or another prop.
-    const bottom=fixedStage()||zombie.active?DEFENSE_EDGE_Y:activeTopRows*TILE-30;
+    const bottom=zombie.jumper?JUMP_ROAM_BOTTOM:fixedStage()||zombie.active?DEFENSE_EDGE_Y:activeTopRows*TILE-30;
     props.moveBody(zombie,dx,dy,{minY:fixedStage()?0:-ZOMBIE_SIZE+3,maxY:bottom});
   }
 
   function updateZombieKnockback(time, delta) {
-    const zombies = getZombieLayout(activeTopRows);
+    const zombies = [...getZombieLayout(activeTopRows),...survivors];
     for (const zombie of zombies) {
       const k = zombie.knockback;
       if (!k) continue;
@@ -1139,9 +1690,11 @@
       const next = 1 - (1 - k.elapsed / k.duration) ** 2;
       const distance = k.distance * (next - previous);
       moveZombieKnockback(zombie, k.dx * distance, k.dy * distance);
+      markEliteDefenseArrival(zombie);
       if (k.elapsed === k.duration) {
         zombie.knockback = null;
         if (zombie.hp === 0) combat.finishZombieDeath(zombie, time);
+        if((stageSix||stageEight)&&gameOver)break;
       }
     }
   }
@@ -1316,8 +1869,13 @@
     }
   }
 
-  function missionTarget(){return stageFour?STAGE_FOUR_SPRITES.length:stageThree?STAGE_THREE_SPRITES.length:stageTwo?STAGE_TWO_SPRITES.length:stageOne?STAGE_ONE_SPRITES.length:10;}
+  function missionTarget(){return stageEight?STAGE_EIGHT_ENEMY_COUNT:escortStage()?survivorGoal():stageSix?STAGE_SIX_ENEMY_COUNT:stageFive?STAGE_FIVE_SPRITES.length:stageFour?STAGE_FOUR_SPRITES.length:stageThree?STAGE_THREE_SPRITES.length:stageTwo?STAGE_TWO_SPRITES.length:stageOne?STAGE_ONE_SPRITES.length:10;}
   function missionBonus(){
+    if(stageEight)return missionKills>=missionTarget()&&!props.items.some(p=>p.spec.swarm&&p.destroyed);
+    if(stageNine)return missionStageNineKills.size===STAGE_NINE_LAYOUT.length;
+    if(escortStage())return missionSurvivors>=survivorGoal()&&missionDamageTaken===0;
+    if(stageSix)return missionStageSixBottleKills.size===STAGE_SIX_ELITE_COUNT;
+    if(stageFive)return missionEarlyEliteKills.size===2;
     if(stageThree||stageFour){
       return missionKills>=missionTarget()&&(stageThree?missionSoccerKicks<=STAGE_THREE_BONUS_KICK_LIMIT:missionDamageTaken===0);
     }
@@ -1328,38 +1886,69 @@
   // One objective state determines both HUD checks and the stage result.
   // Future required objectives join the list; bonuses never gate clear.
   function missionState(){
-    const target=missionTarget(),bonus=missionBonus();
+    const target=missionTarget(),bonus=missionBonus(),killCount=escortStage()?missionSurvivors:missionKills;
     const objectives=[
-      {key:'kill',required:true,done:missionKills>=target},
+      {key:'kill',required:true,done:killCount>=target&&(!stageNine||missionDamageTaken===0)},
       {key:'fly',required:false,done:bonus}
     ];
-    if(!stageThree&&!stageFour)objectives.unshift(
+    if(!stageThree&&!stageFour&&!stageFive&&!stageSix&&!escortStage()&&!stageEight)objectives.unshift(
       {key:'tutorial',required:fixedStage(),done:stageOne?missionDribbleDistance>=DRIBBLE_GOAL_DISTANCE:
         stageTwo&&props.glassPatches.length>0}
     );
-    return {target,bonus,objectives,cleared:objectives.every(objective=>!objective.required||objective.done)};
+    return {target,bonus,killCount,objectives,cleared:objectives.every(objective=>!objective.required||objective.done)};
   }
-  function recordMissionKill(z,cause){
+  function recordMissionKill(z,cause,time=lastFrameTime??0){
     if(gameOver)return;
+    if(stageNine){
+      // The optional objective counts each actual completed zombie death
+      // once, regardless of the damage source. Escapes do not count.
+      if(z.deathFinished&&getZombieLayout(activeTopRows).includes(z)){
+        missionStageNineKills.add(z);missionKills=missionStageNineKills.size;
+      }
+      return;
+    }
+    if(escortStage())return;
+    if(stageEight){
+      if(z.jumper&&cause!=='soccer'&&cause!=='fly'||missionStageEightKills.has(z))return;
+      missionStageEightKills.add(z);missionKills=missionStageEightKills.size;
+      if(cause==='fly')missionFly=true;
+      finishGame(time);
+      return;
+    }
+    if(stageSix){
+      if(z.jumper&&cause!=='soccer'&&cause!=='fly'||missionStageSixKills.has(z))return;
+      missionStageSixKills.add(z);missionKills=missionStageSixKills.size;
+      // Both the bottle itself and its permanent shard patch count. Any
+      // actual damage from another source invalidates this elite's bonus,
+      // even if glass later delivers the killing blow.
+      if(z.elite&&(cause==='bottle'||cause==='glass')&&!z.nonBottleDamage)missionStageSixBottleKills.add(z);
+      // End immediately on the fifth completed death, irrespective of bonus.
+      finishGame(time);
+      return;
+    }
     if(!stageTwo){
       if(!stageOne||cause==='soccer')missionKills++;
     }else{
       if(cause==='bottle'||cause==='glass')missionKills++;
       if(cause==='glass'&&!z.bottleHit)missionGlassKills++;
     }
+    if(stageFive&&z.elite&&!z.reachedDefense)missionEarlyEliteKills.add(z);
     if(cause==='fly')missionFly=true;
   }
   function finishGame(time) {
     if(gameOver)return false;
-    const {target,cleared,bonus}=missionState();
-    if(!cleared&&health>0)return false;
+    const {target,cleared,bonus,killCount}=missionState();
+    // A perfect escort is no longer possible as soon as actual HP is
+    // lost in stage 9. End on that hit, not after the survivors escape.
+    if(!cleared&&health>0&&!(stageNine&&missionDamageTaken>0))return false;
     gameOver=true;gameEndTime=time;pressedKeys.clear();mouseMoveTarget=null;player.moving=false;
     gameOverTitle.textContent=cleared?'STAGE CLEAR':'GAME OVER';
     gameOverPanel.dataset.result=cleared?'clear':'failed';
-    let stats='좀비 처치 '+Math.min(missionKills,target)+' / '+target;
+    let stats=(escortStage()?'생존자 탈출 ':'좀비 처치 ')+Math.min(killCount,target)+' / '+target;
+    if(stageNine)stats+=' · 좀비 처치 '+missionKills+' / '+STAGE_NINE_LAYOUT.length;
     if(stageThree)stats+=' · 축구공 차기 '+missionSoccerKicks+' / '+STAGE_THREE_KICK_LIMIT+'회';
-    if(stageFour)stats+=' · 받은 피해 '+missionDamageTaken;
-    if(cleared||stageThree||stageFour)stats+=' · 보너스 미션 '+(bonus?'달성':'미달성');
+    if(stageFour||escortStage())stats+=' · 받은 피해 '+missionDamageTaken;
+    if(cleared||stageThree||stageFour||stageFive||stageSix||escortStage()||stageEight)stats+=' · 보너스 미션 '+(bonus?'달성':'미달성');
     gameOverStats.textContent=stats;
     gameOverPanel.hidden=false;
     return true;
@@ -1370,6 +1959,7 @@
     const nextHealth=Math.max(0,health-amount);
     missionDamageTaken+=health-nextHealth;
     health=nextHealth;
+    for(const h of survivors)h.hp=health;
     hpHurtUntil=time+135;
     finishGame(time);
     return true;
@@ -1387,6 +1977,7 @@
   function healPlayer(){
     if(gameOver||health>=MAX_HP)return false;
     health=Math.min(MAX_HP,health+1);
+    for(const h of survivors)h.hp=health;
     return true;
   }
   function playerBlast(x,y,radius,time){
@@ -1394,8 +1985,12 @@
     const px=player.x+16,py=player.y+20;
     const hitX=clamp(x,player.x+7,player.x+25),hitY=clamp(y,player.y+3,player.y+29);
     const dx=px-x,dy=py-y;
-    if(Math.hypot(hitX-x,hitY-y)<=radius)return hurtPlayer(time,dx,dy||(!dx?-1:0),1,24);
-    return false;
+    const hit=Math.hypot(hitX-x,hitY-y)<=radius&&hurtPlayer(time,dx,dy||(!dx?-1:0),1,24);
+    for(const h of survivors){
+      const hx=clamp(x,h.x+7,h.x+25),hy=clamp(y,h.y+3,h.y+29);
+      if(Math.hypot(hx-x,hy-y)<=radius)damageSurvivor(h,time,1,'blast',hx,hy);
+    }
+    return hit;
   }
   function checkPropHazards(time){
     const foot={x:player.x+16,y:player.y+29};
@@ -1404,13 +1999,18 @@
       const dx=foot.x-p.x,dy=foot.y-(p.y-p.spec.depth/2);
       if(Math.abs(dx)<=p.spec.halfWidth+6&&Math.abs(dy)<=p.spec.depth/2+5)
         hurtPlayer(time,dx,dy||(!dx?-1:0),1,14);
+      for(const h of survivors){
+        const f=zombieFoot(h);
+        if(Math.abs(f.x-p.x)<=p.spec.halfWidth+6&&Math.abs(f.y-(p.y-p.spec.depth/2))<=p.spec.depth/2+5)
+          damageSurvivor(h,time,1,'fire');
+      }
     }
   }
 
   function checkPlayerCollisions(time, previousPlayer) {
     const playerFoot = { x: player.x + 16, y: player.y + 29 };
     for (const zombie of getZombieLayout(activeTopRows)) {
-      if (zombie.hp <= 0 || zombie.escaped || zombie.knockback || time < zombie.playerHitUntil || player.knockback) continue;
+      if (zombie.hp <= 0 || zombie.escaped || zombie.knockback || (zombie.jumpHeight||0)>3 || time < zombie.playerHitUntil || player.knockback) continue;
       const foot = zombieFoot(zombie), prev = zombie.previousFoot || foot;
       if (!sweptContact({ x: prev.x - previousPlayer.x, y: prev.y - previousPlayer.y },
         { x: foot.x - playerFoot.x, y: foot.y - playerFoot.y }, 12, 7)) continue;
@@ -1419,8 +2019,10 @@
       const length = Math.hypot(dx, dy);
       const nx = length > .01 ? dx / length : 0, ny = length > .01 ? dy / length : -1;
       zombie.playerHitUntil = time + 900;
-      zombie.edgeAttack=null;
-      startZombieKnockback(zombie, nx, ny, time, 16, 240);
+      if(!escortStage())zombie.edgeAttack=null;
+      // In the escort puzzle player contact still hurts the protagonist,
+      // but cannot move a zombie away from its route.
+      if(!escortStage())startZombieKnockback(zombie, nx, ny, time, 16, 240);
       if(hurtPlayer(time,-nx,-ny,1,16,{x:(foot.x+playerFoot.x)/2,y:(foot.y+playerFoot.y)/2-8}))
         GameRendering.markActionFeedback(zombie,'attack',time);
     }
@@ -1453,8 +2055,9 @@
   function updateHUD(time){
     const seconds=Math.floor(invasionElapsed/1000);
     hud.time.textContent=String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0');
-    const {target,objectives,cleared}=missionState();
-    hud.count.textContent=Math.min(missionKills,target)+'/'+target;
+    const {target,objectives,cleared,killCount}=missionState();
+    hud.count.textContent=Math.min(killCount,target)+'/'+target;
+    if(stageNine)hud.bonusCaption.textContent='(보너스) 모든 좀비 처치 ('+missionKills+'/'+STAGE_NINE_LAYOUT.length+')';
     if(stageThree){
       hud.kickCount.textContent=remainingSoccerKicks()+'회 남음';
       hud.kickLimit.dataset.exhausted=String(kickBudgetExhausted());
@@ -1481,7 +2084,7 @@
     zombieLayouts.clear();
     invasionElapsed = 0;
     missionKills=0;missionFly=false;missionRicochet=false;missionGlassKills=0;kickPose=null;
-    missionDribbleDistance=0;missionSoccerKicks=0;missionDamageTaken=0;missionPulseUntil.clear();
+    missionDribbleDistance=0;missionSoccerKicks=0;missionDamageTaken=0;missionEarlyEliteKills.clear();missionStageSixBottleKills.clear();missionStageSixKills.clear();missionStageEightKills.clear();missionStageNineKills.clear();missionPulseUntil.clear();
     for(const row of [hud.tutorial,hud.kill,hud.fly]){
       row.dataset.done='false';row.dataset.failed='false';row.dataset.celebrating='false';
     }
@@ -1493,10 +2096,10 @@
     hud.kickCount.textContent=STAGE_THREE_KICK_LIMIT+'회 남음';
     hud.tutorialCaption.textContent=stageOne?'축구공 드리블':stageTwo?'유리병 파괴':'';
     defenseHpNextHitAt=0;
-    hud.killCaption.textContent=stageFour?'바나나로 경로를 바꿔 좀비 처치':stageTwo?'유리병으로 좀비 처치':stageOne?'축구공으로 좀비 처치':'모든 좀비 처치';
-    hud.bonusCaption.textContent='(보너스) '+(stageFour?'피해 없이 모든 좀비 처치':
+    hud.killCaption.textContent=stageNine?'피해 없이 생존자 3명 호위':stageSeven?'바나나로 생존자 2명 호위':stageFour?'바나나로 경로를 바꿔 좀비 처치':stageTwo?'유리병으로 좀비 처치':stageOne?'축구공으로 좀비 처치':'모든 좀비 처치';
+    hud.bonusCaption.textContent=stageNine?'(보너스) 모든 좀비 처치 (0/'+STAGE_NINE_LAYOUT.length+')':stageEight?'(보너스) 쓰레기 봉지 사용하지 않고 클리어':escortStage()?'(보너스) 피해 없이 생존자 '+survivorGoal()+'명 호위':stageSix?'(보너스) 유리병·유리 조각으로만 강화 좀비 3마리 처치':'(보너스) '+(stageFive?'강화 좀비 2마리 방어선 도착 전 처치':stageFour?'피해 없이 모든 좀비 처치':
       stageThree?'축구공 차기 '+STAGE_THREE_BONUS_KICK_LIMIT+'회 이하로 모든 좀비 처치':
-      stageTwo?'유리 조각 장판으로만 좀비 10마리 처치':
+      stageTwo?'좀비에게 유리병 직접 맞히지 않기':
       stageOne?'축구공 반사로 다른 좀비 공격':'파리떼로 좀비 처치');
     nextReleaseAt = 0;
     releaseSerial = 0;
@@ -1516,8 +2119,15 @@
     player.actionFeedback=null;
     mouseMoveTarget=null;
     player.walkElapsed = 0;
+    missionSurvivors=0;
+    survivors=escortStage()?(stageNine?STAGE_NINE_ROUTES:STAGE_SEVEN_ROUTES).map((route,i)=>{
+      const index=[64,68,66][i],start=(stageNine?STAGE_NINE_HUMAN_START:STAGE_SEVEN_HUMAN_START)[i];
+      const h=createZombie(stageNine?(i>0?WIDTH:-ZOMBIE_SIZE):0,start-29,index,i);
+      return Object.assign(h,{human:true,hp:MAX_HP,maxHp:MAX_HP,speed:SURVIVOR_SPEED_BY_SOURCE[HUMAN_VARIANTS[index-ORIGINAL_ZOMBIE_COUNT].sourceIndex],
+        route:stageNine?[[i>0?WIDTH-16:16,start],...route]:route,routeStep:0,waitUntil:stageNine?STAGE_NINE_HUMAN_DELAY[i]:0});
+    }):[];
     props.reset(activeTopRows*TILE,activeRoadRows,{stageOne,stageTwo,
-      placements:stageFour?stageFourPlacements(activeTopRows*TILE,props.assets):stageThree?stageThreePlacements(activeTopRows*TILE,activeRoadRows,props.assets):null});
+      placements:stageNine?stageNinePlacements():stageEight?stageEightPlacements(activeTopRows*TILE,activeRoadRows,props.assets):stageSeven?stageSevenPlacements(props.assets):stageSix?stageSixPlacements(activeTopRows*TILE,activeRoadRows,props.assets):stageFive?stageFivePlacements(activeTopRows*TILE,activeRoadRows,props.assets):stageFour?stageFourPlacements(activeTopRows*TILE,props.assets):stageThree?stageThreePlacements(activeTopRows*TILE,activeRoadRows,props.assets):null});
     if(stageFour){
       const patchY=activeTopRows*TILE+activeRoadRows*8;
       for(const i of [0,2,4])props.addGlassPatchAt(STAGE_FOUR_LANES[i],patchY,time);
@@ -1561,12 +2171,13 @@
       if(!gameOver)updatePlayer(delta,time);
       // Follow a carried ball before testing a completed dribble, so the
       // final visible pose agrees with the completed movement.
-      const carried=!gameOver&&!!props.carriedSoccer(player);
-      if(carried)props.updateSoccer(time,delta/1000,player);
+      const carried=!gameOver?props.carriedSoccer(player):null;
+      if(carried)props.updateSoccer(time,delta/1000,player,{only:carried});
       if(!gameOver)finishGame(time);
       if(!gameOver)combat.applyPendingHitReactions(time);
       if(!gameOver)finishGame(time);
       if(!gameOver)updateZombieWalk(time,delta);
+      if(!gameOver&&escortStage())updateStageSevenSurvivors(time,delta);
       if(!gameOver)updateZombieKnockback(time,delta);
       // Count only completed corpse snapshots (or completed manhole falls).
       // No waiting for unrelated particles, bleeding or later shattering
@@ -1575,7 +2186,7 @@
       if(!gameOver)props.updateManhole(time);
       if(!gameOver)finishGame(time);
       if(!gameOver)updateTraffic(time, delta);
-      if(!gameOver&&!carried)props.updateSoccer(time,delta/1000,player);
+      if(!gameOver)props.updateSoccer(time,delta/1000,player,{except:carried});
       if(!gameOver)props.updateCarriedSoccerTraffic(time,delta/1000);
       if(!gameOver)props.updateGlass(time,player,previousPlayer);
       if(!gameOver)checkVehicleCollisions(time,previousPlayer);
@@ -1600,32 +2211,41 @@
   Promise.all(Object.entries(sources).map(async ([key, src]) => {
     sheets[key] = await loadImage(src);
   })).then(async () => {
+    zombieSpriteSheet=buildHumanVariantSheet(sheets.zombies);
     zombieWalkAtlas = buildZombieWalkAtlas(WALK_POSES);
     zombieSootAtlas = buildZombieSootAtlas();
-    deathHeadAtlas=buildDeathHeadAtlas(sheets.zombies);
+    deathHeadAtlas=buildDeathHeadAtlas(zombieSpriteSheet);
+    awakenedZombieWalkAtlas=buildAwakenedZombieAtlas(zombieWalkAtlas);
+    awakenedDeathHeadAtlas=buildAwakenedZombieAtlas(deathHeadAtlas);
     carWheelFrames = buildCarWheelFrames();
     await Promise.all(Object.values(window.VehicleSmokeAssets).map(async asset => {
       asset.image = await loadImage(asset.src);
     }));
     playerFrames = buildPlayerFrames();
     const propAssets=window.InteractivePropAssets,explosionAssets=window.PropExplosionAssets,ambientAssets=window.PropAmbientAssets;
-    await Promise.all([...Object.values(propAssets),...Object.values(explosionAssets),...Object.values(ambientAssets)].map(async asset=>{
+    await Promise.all([...Object.values(propAssets),...Object.values(explosionAssets),...Object.values(ambientAssets),...Object.values(window.StageFiveAwakenAssets),...Object.values(window.StageSixJumpAssets)].map(async asset=>{
       asset.image=await loadImage(asset.src);
     }));
     props=new InteractiveProps({
       width:WIDTH,height:HEIGHT-HP_HEIGHT,assets:propAssets,explosions:explosionAssets,ambient:ambientAssets,getVehicles:getVehicleColliders,
-      getZombies:()=>getZombieLayout(activeTopRows),
+      getZombies:()=>getZombieLayout(activeTopRows),getSurvivors:()=>stageNine?survivors.filter(survivorOnscreen):survivors,
       onMedkit:()=>healPlayer(),
       canControlSoccer:()=>!kickBudgetExhausted(),
       onSoccerKick:handlePropKick,
       onContact:(x,y,time)=>combat.contactImpact(x,y,time),
       onPlayerImpact:(dx,dy,time,x,y)=>hurtPlayer(time,dx,dy,1,16,{x,y}),
       onPlayerGlassStep:(patch,time)=>hurtPlayer(time,0,0,1,0),
+      onSurvivorGlassStep:(h,patch,time)=>damageSurvivor(h,time,1,'glass'),
+      onSurvivorImpact:(h,time,x,y)=>damageSurvivor(h,time,1,'bottle',x,y,true),
+      onSurvivorFlyHit:(h,f,time)=>{
+        if(damageSurvivor(h,time,1,'fly',f.x,f.y))combat.addEffect(ambientAssets.flySting,f.x,f.y,time);
+      },
       onPlayerFlyHit:(f,time)=>{
         if(hurtPlayer(time,0,0,1,0))combat.addEffect(ambientAssets.flySting,f.x,f.y,time);
       },
       onSoccerHit:(z,p,damage,dx,dy,time,x,y,ricochet)=>{
-        if(combat.damageZombie(z,damage,x,y,time,{contact:true,impulse:{dx,dy},cause:'soccer'})){
+        if(damageWithEliteAwakening(z,damage,x,y,time,{contact:true,impulse:{dx,dy},cause:'soccer'})){
+          if(z.jumper)settleJump(z,time);
           if(stageOne&&ricochet)missionRicochet=true;
         }
       },
@@ -1635,19 +2255,22 @@
       },
       onBottleHit:(z,p,dx,dy,time,x,y)=>{
         z.bottleHit=true;
-        combat.damageZombie(z,p.spec.damage,x,y,time,{contact:true,impulse:{dx,dy},cause:'bottle'});
+        damageWithEliteAwakening(z,p.spec.damage,x,y,time,{contact:true,impulse:{dx,dy},cause:'bottle'});
       },
-      onGlassStep:(z,patch,time)=>{
-        // The shard hazard has a dedicated hop, not a collision impulse.
-        combat.damageZombie(z,2,z.x+16,z.y+27,time,{cause:'glass'});
+      onGlassStep:(z,patch,time,hitNumber)=>{
+        // Two wounds kill an ordinary walker (also the original 5 HP ones),
+        // but two 2-HP cuts leave an elite alive. Blue-fire resistance stays.
+        const damage=hitNumber===2&&!z.elite&&!z.blueFire&&z.maxHp<=5?Math.max(2,z.hp):2;
+        damageWithEliteAwakening(z,damage,z.x+16,z.y+27,time,{cause:'glass'});
       },
       onBottleBreak:(p,asset,time)=>{
         combat.addEffect(asset,p.x,p.y-p.height/2,time);
         playerBlast(p.x,p.y-p.height/2,10,time);
       },
       onFlyHit:(z,f,time)=>{
-        combat.addEffect(ambientAssets.flySting,f.x,f.y,time);
-        combat.damageZombie(z,.42,f.x,f.y,time,{cause:'fly'});
+        const damaged=damageWithEliteAwakening(z,.42,f.x,f.y,time,{cause:'fly'});
+        if(damaged)combat.addEffect(ambientAssets.flySting,f.x,f.y,time);
+        return damaged;
       },
       onSwarm:(p,time)=>combat.addEffect(ambientAssets.bagBurst,p.x,p.y-p.height/2,time),
       onWaterBurst:(p,asset,time)=>{
@@ -1702,6 +2325,11 @@
     assetStyles.registerType('manhole-open',{...assetStyles.profile('ground-prop'),brightness:-33});
     assetStyles.registerType('zombie-fall',{outline:'none',castsShadow:false});
     assetStyles.registerType('zombie-bleed',{...assetStyles.profile('blood-hit'),renderLayer:0,castsShadow:false});
+    // The looping flame sits immediately behind its own sprite at native
+    // depth; only the short awakening burst uses the foreground FX layer.
+    assetStyles.registerType('zombie-awaken-aura',{outline:'none',castsShadow:false,receivesLight:false,renderLayer:0});
+    assetStyles.registerType('zombie-awaken-fx',{outline:'none',castsShadow:false,receivesLight:false,renderLayer:2});
+    assetStyles.registerType('jump-dust',{outline:'none',castsShadow:false,renderLayer:0,receivesLight:false});
     const propFxProfile={outline:'none',castsShadow:false,renderLayer:2};
     for(const type of ['prop-explosion','prop-smoke','prop-fire','prop-shatter','prop-water','prop-fly'])assetStyles.registerType(type,propFxProfile);
     objectRenderer.addProvider((renderer,time)=>props.submit(renderer,time));

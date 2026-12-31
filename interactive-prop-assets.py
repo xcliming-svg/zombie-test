@@ -175,6 +175,10 @@ for name, (pack, group, grid, rect) in SPECS.items():
     assets[name] = {'w':14 if name == 'soccerBall' else sprite.width, 'h':14 if name == 'soccerBall' else sprite.height, 'grid':grid,
                     'atlas':atlas, 'sourceRect':rect,
                     'src':'data:image/png;base64,'+base64.b64encode(out.getvalue()).decode()}
+    if name == 'bananaPeel':
+        # Native opaque rows for ground contact; transparent corners never trigger.
+        assets[name]['contactRows'] = [sum(1 << x for x in range(sprite.width)
+            if sprite.getpixel((x, y))[3] >= 128) for y in range(sprite.height)]
     if name == 'soccerBall':
         assets[name].update(frames=SOCCER_FRAMES, columns=SOCCER_FRAMES, squashFrames=SOCCER_SQUASH_FRAMES)
 (ROOT/'interactive-prop-assets.js').write_text(

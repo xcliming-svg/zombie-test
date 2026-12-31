@@ -252,6 +252,8 @@
   });
   // Native blood colors are fixed; attack white keeps the existing world-palette mapping.
   const COMBAT_COLORS=Object.freeze({attack:'#efede4',hurt:'#d00001',bloodMid:'#b60004',hpTrack:'#550208'});
+  // A world-palette gold, deliberately distinct from white attack/red hurt.
+  const PROP_BOUNDARY_COLOR='#d6b23c';
   const TYPE_PROFILES = {
     zombie: { outline: 'none' },
     'zombie-remains': { outline:'none', pixelDissolve:true },
@@ -259,7 +261,8 @@
     background: { outline: 'none', castsShadow:false },
     vehicle: { outline: 'add' },
     'vehicle-smoke': { outline: 'none', castsShadow: false },
-    player: { outline: 'replace', outlineFrom: [[12, 10, 7]] },
+    // Keep the original actor palette and ground shadow, without directional shading.
+    player: { outline: 'replace', outlineFrom: [[12, 10, 7]], receivesLight:false },
     'interactive-prop': { outline: 'replace', outlineFrom: [[0,0,0]], replaceBoundary: true },
     'blood-hit': { outline: 'none', renderLayer: 3, castsShadow: false, bloodColor:true },
     'blood-stain': { outline: 'none', renderLayer: -1, castsShadow: false, bloodColor:true },
@@ -376,7 +379,8 @@
       const dst = ctx.createImageData(output.width, output.height);
       const out = dst.data;
       const stride = output.width;
-      const feedbackColor=feedback==='attack'||feedback==='hurt'?this.combatColor(feedback):null;
+      const feedbackColor=feedback==='boundary'?this.mapWorldColor(rgbFromHex(PROP_BOUNDARY_COLOR)):
+        feedback==='attack'||feedback==='hurt'?this.combatColor(feedback):null;
       const outline=feedbackColor||this.outlineColor;
       const lighting=WORLD_LIGHT;
       const lit=p.castsShadow&&p.receivesLight!==false&&(lighting.bright||lighting.dark);
@@ -456,18 +460,18 @@
         }
       }
       ctx.putImageData(dst, 0, 0);
-      return { canvas: output, pad };
+      return { canvas: output, pad, contourColor:pad||p.replaceBoundary||feedbackColor?outline:null };
     }
 
     // 색보정은 에셋 종류별로 항상 적용하며 결과 프레임을 공유한다.
     frame(type, source, sourceRect, flipX=false, rotation=0, dissolveStep=0, feedback='none') {
       const size = sourceSize(source);
       const rect = sourceRect || { x: 0, y: 0, ...size };
-      // Quantize only the light direction for rotating sprites to 16 angles;
-      // their native artwork and animation coordinates are never resampled.
-      const profile=this.profile(type);
+      // Prone pixel props have 64 native poses; align their lighting cache
+      // to the same angle. Other animated silhouettes keep the compact 16-bin cache.
+      const profile=this.profile(type),angleSteps=profile.replaceBoundary?64:16;
       const lit=profile.castsShadow&&profile.receivesLight!==false&&Boolean(WORLD_LIGHT.bright);
-      const angle=lit?((Math.round(rotation/(Math.PI*2)*16)%16)+16)%16:0;
+      const angle=lit?((Math.round(rotation/(Math.PI*2)*angleSteps)%angleSteps)+angleSteps)%angleSteps:0;
       dissolveStep=profile.pixelDissolve?Math.max(0,Math.min(DISSOLVE_STEPS,Math.trunc(dissolveStep)||0)):0;
       const key = [type, rect.x, rect.y, rect.width, rect.height,lit&&flipX?1:0,angle,dissolveStep,feedback].join(':');
       // Short-lived corpse-erosion and powder frames recycle a bounded
@@ -479,7 +483,7 @@
       let entry = sourceCache.get(key);
       if (!entry) {
         const raster = readRaster(source, rect);
-        const render = this.styleRaster(type,raster.pixels,flipX,angle*Math.PI*2/16,dissolveStep,feedback);
+        const render = this.styleRaster(type,raster.pixels,flipX,angle*Math.PI*2/angleSteps,dissolveStep,feedback);
         const cast=this.profile(type).castsShadow;
         const pixels=(cast||dissolveStep)?render.canvas.getContext('2d').getImageData(0,0,render.canvas.width,render.canvas.height):null;
         entry = { ...render, bounds: opaqueBounds(dissolveStep?pixels:raster.pixels), width: rect.width, height: rect.height,
@@ -618,16 +622,45 @@
     return {width,height,data,left,top};
   }
 
-  function rotatedFlatRaster(frame,anchorX,anchorY,flipX,rotation){
-    if(rotation===0)return rotatedRaster(frame,anchorX,anchorY,flipX,rotation);
+  // Reapply only an existing contour role to the final rotated silhouette.
+  // No added area, alpha change, new color or per-asset outline.
+  function restoreRotatedContour(pixels,color){
+    if(!color)return;
+    const {width,height,data}=pixels;
+    for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+      const i=(y*width+x)*4;
+      if(data[i+3]<240)continue;
+      if(neighbors.some(([dx,dy])=>{
+        const nx=x+dx,ny=y+dy;
+        return nx<0||nx>=width||ny<0||ny>=height||data[(ny*width+nx)*4+3]<128;
+      })){
+        data[i]=color[0];data[i+1]=color[1];data[i+2]=color[2];
+      }
+    }
+  }
+
+  // Shared native rotation for prone or contoured sprites, with exact
+  // quarter-turn texels and coverage-based opaque rasterization at other angles.
+  function rotatedNativeRaster(frame,anchorX,anchorY,flipX,rotation,raster=null){
+    if(rotation===0)return rotatedRaster(frame,anchorX,anchorY,flipX,rotation,raster);
     const src=frame.canvas.getContext('2d').getImageData(0,0,frame.canvas.width,frame.canvas.height);
-    // Keep translucent source sprites on the normal rendering path.
-    for(let i=3;i<src.data.length;i+=4)if(src.data[i]!==0&&src.data[i]!==255)
-      return rotatedRaster(frame,anchorX,anchorY,flipX,rotation);
+    // Keep translucent source sprites on the original rendering path, while
+    // repairing any requested contour using the resulting silhouette.
+    for(let i=3;i<src.data.length;i+=4)if(src.data[i]!==0&&src.data[i]!==255){
+      const pose=rotatedRaster(frame,anchorX,anchorY,flipX,rotation,raster);
+      if(frame.contourColor){
+        const ctx=pose.canvas.getContext('2d'),pixels=ctx.getImageData(0,0,pose.canvas.width,pose.canvas.height);
+        restoreRotatedContour(pixels,frame.contourColor);ctx.putImageData(pixels,0,0);
+      }
+      return pose;
+    }
     const p=flatCoverageRaster(src,anchorX,anchorY,flipX,rotation,frame.pad);
-    const canvas=makeCanvas(p.width,p.height),ctx=canvas.getContext('2d');
-    const raster=ctx.createImageData(p.width,p.height);raster.data.set(p.data);
-    ctx.putImageData(raster,0,0);
+    const canvas=raster||makeCanvas(p.width,p.height);
+    if(canvas.width!==p.width)canvas.width=p.width;
+    if(canvas.height!==p.height)canvas.height=p.height;
+    const ctx=canvas.getContext('2d'),pixels=ctx.createImageData(p.width,p.height);
+    pixels.data.set(p.data);restoreRotatedContour(pixels,frame.contourColor);
+    ctx.putImageData(pixels,0,0);
     return {canvas,left:p.left,top:p.top};
   }
 
@@ -642,6 +675,7 @@
       this.scale = scale;
       this.groundHeight = groundHeight;
       this.items = [];
+      this.boundaryGuides = [];
       this.providers = new Set();
       this.rotationCanvas = null;
       this.shadowBuffer=new Uint8Array(width*groundHeight);
@@ -659,6 +693,31 @@
 
     beginFrame() {
       this.items.length = 0;
+      this.boundaryGuides.length = 0;
+    }
+
+    submitBoundaryGuide({x,y,width}){
+      if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(width)||width<=0)return;
+      const center=Math.round(x),lineY=Math.round(y),half=Math.ceil(width/2);
+      const left=clamp(center-half,0,this.width),right=clamp(center+half,0,this.width);
+      if(right>left&&lineY>=0&&lineY<this.groundHeight)this.boundaryGuides.push({left,right,y:lineY});
+    }
+
+    drawBoundaryGuides(){
+      if(!this.boundaryGuides.length)return;
+      const ctx=this.ctx,s=this.scale,gold=this.styles.cssColor('ui',PROP_BOUNDARY_COLOR);
+      const [r,g,b]=this.styles.outlineColor,back='rgb('+r+','+g+','+b+')';
+      // Four native pixels, then two empty pixels. The one-pixel backing
+      // keeps the restrained guide readable over both sidewalk palettes.
+      for(const line of this.boundaryGuides){
+        for(let x=line.left;x<line.right;x+=6){
+          const w=Math.min(4,line.right-x)*s;
+          if(line.y+1<this.groundHeight){
+            ctx.fillStyle=back;ctx.fillRect(x*s,(line.y+1)*s,w,s);
+          }
+          ctx.fillStyle=gold;ctx.fillRect(x*s,line.y*s,w,s);
+        }
+      }
     }
 
     flatGroundPose(frame,anchorX,anchorY,flipX,rotation){
@@ -667,7 +726,7 @@
       const key=[anchorX,anchorY,flipX?1:0,rotation].join(':');
       let pose=cache.get(key);
       if(!pose){
-        pose=rotatedFlatRaster(frame,anchorX,anchorY,flipX,rotation);
+        pose=rotatedNativeRaster(frame,anchorX,anchorY,flipX,rotation);
         const {canvas}=pose,pixels=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height);
         pose.shadowRuns=flatGroundShadowRuns(pixels);
         cache.set(key,pose);
@@ -680,7 +739,7 @@
     // 외곽선·색보정·그림자에 대한 오브젝트별 분기나 속성은 필요하지 않다.
     submit({ assetType = 'default', source, sourceRect, x, y, width, height,
       flipX = false, offsetX = 0, offsetY = 0, rotation = 0, anchorX = 0, anchorY = 0,
-      groundContact = null, groundOpening = null, fixedShadow = false, flatGround = false, dissolveStep = 0, feedback = 'none', sortGroundY = null, sortOrder = 0, opacity = 1, outputPixelScale = this.scale }) {
+      groundContact = null, groundOpening = null, fixedShadow = false, shadowLift = 0, flatGround = false, dissolveStep = 0, feedback = 'none', sortGroundY = null, sortOrder = 0, opacity = 1, outputPixelScale = this.scale }) {
       opacity=Number.isFinite(opacity)?Math.max(0,Math.min(1,opacity)):1;
       if(opacity===0)return;
       // A prone prop uses a finite set of exact shared rotation rasters.
@@ -696,7 +755,7 @@
       const originX=Math.round(x-anchorX),originY=Math.round(y-anchorY);
       const item = {
         frame, x:originX, y:originY, width:frame.width, height:frame.height,
-        flipX, offsetX, offsetY, rotation, anchorX, anchorY, groundOpening, fixedShadow,opacity,
+        flipX, offsetX, offsetY, rotation, anchorX, anchorY, groundOpening, fixedShadow,shadowLift,opacity,
         // Optional actual ground footprint, moved by the same render snap as
         // the sprite. The common shadow consumes geometry, not asset identity.
         groundContact:groundContact?{
@@ -748,6 +807,13 @@
         const inner=mode.contactInner*(1-t)+farInner*t,outer=mode.contactOuter*(1-t)+farOuter*t;
         for(const [left,top,width,level] of pose.shadowRuns)visit(sx+left,sy+top,width,level===2?inner:outer);
         return;
+      }
+      // A raised actor separates its sprite from its ground projection.
+      // Only explicit elevation changes the WORLD shadow, never its scale.
+      if(item.shadowLift>0){
+        const lift=item.shadowLift,shiftX=Math.round(lift*mode.castX),shiftY=Math.round(lift*mode.castY);
+        const fade=1-.55*clamp(lift/22,0,1),groundPlot=visit;
+        visit=(x,y,w,level)=>groundPlot(x+shiftX,y+shiftY,w,level*fade);
       }
       // For projected light, use the actual fixed ground-facing silhouette.
       // A rolling or wobbling animation must not rotate the world light.
@@ -839,7 +905,8 @@
         return;
       }
 
-      const pose=rotatedRaster(frame,anchorX,anchorY,flipX,rotation,this.rotationCanvas);
+      const rotate=frame.contourColor?rotatedNativeRaster:rotatedRaster;
+      const pose=rotate(frame,anchorX,anchorY,flipX,rotation,this.rotationCanvas);
       this.rotationCanvas=pose.canvas;
       ctx.drawImage(pose.canvas,cx+pose.left*k,cy+pose.top*k,pose.canvas.width*k,pose.canvas.height*k);
     }
@@ -879,10 +946,13 @@
       ctx.beginPath();
       ctx.rect(0, 0, this.width * this.scale, this.groundHeight * this.scale);
       ctx.clip();
-      // 음수 레이어는 바닥 장식으로, 접지 그림자와 일반 오브젝트보다 먼저 그린다.
-      for (const item of this.items) if (item.renderLayer < 0) this.drawSprite(item);
+      // Ground decals do not cast shadows and belong below the shared shadow
+      // pass. Casting floor-level props must be drawn AFTER it, still sorted
+      // below actors, or their own shadow incorrectly darkens their artwork.
+      for (const item of this.items) if (item.renderLayer < 0 && !item.castsShadow) this.drawSprite(item);
       this.drawShadows();
-      for (const item of this.items) if (item.renderLayer >= 0) this.drawSprite(item);
+      this.drawBoundaryGuides();
+      for (const item of this.items) if (item.renderLayer >= 0 || item.castsShadow) this.drawSprite(item);
       ctx.restore();
     }
   }
@@ -932,5 +1002,5 @@
     const state=actor.actionFeedback;
     return state?.hurt>time?'hurt':state?.attack>time?'attack':'none';
   }
-  window.GameRendering = { COMBAT_COLORS, markActionFeedback, actionFeedback, ScreenShake, AssetStyleSystem, ObjectRenderer, presentationLayout, groundShadowRuns, flatGroundShadowRuns, flatCoverageRaster, shadowGeometry, projectedShadowRuns, WORLD_LIGHT, buildWorldPalette, worldTone, pixelDissolveRank, DISSOLVE_STEPS };
+  window.GameRendering = { COMBAT_COLORS, PROP_BOUNDARY_COLOR, markActionFeedback, actionFeedback, ScreenShake, AssetStyleSystem, ObjectRenderer, presentationLayout, groundShadowRuns, flatGroundShadowRuns, flatCoverageRaster, shadowGeometry, projectedShadowRuns, WORLD_LIGHT, buildWorldPalette, worldTone, pixelDissolveRank, DISSOLVE_STEPS };
 })();

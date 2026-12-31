@@ -1,6 +1,7 @@
 // Run: node rendering-native.test.cjs
 // No external packages needed. Verifies shared zoom, native frame sizes and shadows.
 const assert=require('node:assert/strict');
+const {test}=require('node:test');
 global.window=global;
 require('./world-palette-source.js');
 require('./rendering.js');
@@ -167,7 +168,7 @@ assert.match(html,/id="mission-count"/);
 assert.match(html,/id="hud-time"/);
 assert.match(html,/id="hud-health-fill"/);
 assert.match(html,/docs\/fusion-pixel-font\/ko\.woff2/);
-assert.match(bg,/function recordMissionKill\(z,cause\)\s*\{[^}]*if\(!stageOne\|\|cause==='soccer'\)missionKills\+\+/s);
+assert.match(bg,/function recordMissionKill\(z,cause[^)]*\)\s*\{.*?if\(!stageOne\|\|cause==='soccer'\)missionKills\+\+/s);
 assert.match(bg,/onZombieKilled:recordMissionKill/);
 assert.match(html,/id="game-over-title"/);
 assert.doesNotMatch(bg,/healthBand|hud-hp/);
@@ -250,6 +251,14 @@ const flatItem={...item,x:100,y:100,anchorX:3.5,anchorY:3.5,offsetX:0,offsetY:0,
   flatPose:{left:-4,top:-4,shadowRuns:flatRuns}};
 const shadowAt=o=>{const result=[];r.visitShadowRuns(o,(...args)=>result.push(args));return result;};
 const rollingShadow=shadowAt(flatItem),jumpShadow=shadowAt({...flatItem,offsetY:-10});
+const groundShadow=shadowAt(item),liftedActorShadow=shadowAt({...item,shadowLift:18,offsetY:-18});
+assert.equal(groundShadow.length,liftedActorShadow.length);
+for(let i=0;i<groundShadow.length;i++){
+ const [x,y,w,l]=groundShadow[i];
+ assert.deepEqual(liftedActorShadow[i].slice(0,3),[x+Math.round(18*WORLD_LIGHT.castX),y+Math.round(18*WORLD_LIGHT.castY),w]);
+ assert(liftedActorShadow[i][3]<l&&liftedActorShadow[i][3]>0);
+}
+
 assert.equal(rollingShadow.length,flatRuns.length);
 const dx=Math.round(12*WORLD_LIGHT.castX)-Math.round(2*WORLD_LIGHT.castX);
 const dy=Math.round(12*WORLD_LIGHT.castY)-Math.round(2*WORLD_LIGHT.castY);
@@ -295,3 +304,152 @@ for(let i=0;i<64;i++){
   if(i===0){assert.deepEqual([p.width,p.height,p.left,p.top],[13,13,-7,-7]);assert.deepEqual(p.data,tinyBottle.data);}
 }
 console.log('Native glass bottle: all 64 poses preserve 81 opaque pixels, source colors, and a connected silhouette.');
+
+
+test('player preserves its palette without directional darkening but still casts a ground shadow',()=>{
+  const raw={width:5,height:5,data:new Uint8ClampedArray(100)};
+  for(let i=0;i<100;i+=4)raw.data.set([70,90,80,255],i);
+  const theme=new GameRendering.AssetStyleSystem(raw,RuinedTownPaletteSource);
+  assert.equal(theme.profile('player').receivesLight,false);
+  assert.equal(theme.profile('player').castsShadow,true);
+  assert.equal(theme.profile('zombie').receivesLight,true);
+  const expected=theme.gradeColor('player',70,90,80);
+  for(const [flip,rotation] of [[false,0],[true,0],[false,Math.PI/2]]){
+    const result=theme.styleRaster('player',raw,flip,rotation).canvas.image.data;
+    for(let i=0;i<100;i+=4)assert.deepEqual([...result.slice(i,i+4)],[...expected,255]);
+  }
+  // Keep the directional-light pipeline active for other actor types.
+  const deltas=new Set(),light=theme.lightColor.bind(theme);
+  theme.lightColor=(rgb,delta)=>{deltas.add(delta);return light(rgb,delta);};
+  theme.styleRaster('zombie',raw);
+  assert(deltas.has(GameRendering.WORLD_LIGHT.dark)&&deltas.has(GameRendering.WORLD_LIGHT.bright));
+});
+
+test('rotated native props retain their real one-pixel contour, palette, area and world-aligned shadows',()=>{
+  require('./interactive-prop-assets.js');
+  require('./interactive-props.js');
+  const meta=InteractivePropAssets.bananaPeel;
+  const props=new InteractiveProps({width:640,height:360,assets:InteractivePropAssets,getZombies:()=>[],explosions:{}});
+  props.reset(160,5,{placements:['bananaPeel','bananaPeelRight','bananaPeelUp','bananaPeelDown'].map((kind,i)=>[kind,100+i*40,100])});
+  const peel={width:meta.w,height:meta.h,data:new Uint8ClampedArray(meta.w*meta.h*4)};
+  for(let y=0;y<meta.h;y++)for(let x=0;x<meta.w;x++)if(meta.contactRows[y]&(1<<x))
+    peel.data.set([230,195,73,255],(y*meta.w+x)*4);
+  const theme=new GameRendering.AssetStyleSystem(input,RuinedTownPaletteSource);
+  theme.registerType('banana-peel',{...theme.profile('interactive-prop'),renderLayer:-.5});
+  const renderer=new ObjectRenderer({canvas,styles:theme,width:640,height:360,scale:3});
+  const outline=theme.outlineColor.join(',');
+  const palette=new Set(theme.referencePalette.map(c=>c.join(',')));
+  const pixelsOf=pose=>pose.canvas.getContext('2d').getImageData(0,0,pose.canvas.width,pose.canvas.height);
+  function verifyPixels(pixels,count){
+    const {width:w,height:h,data}=pixels;
+    let opaque=0,edges=0;
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const i=(y*w+x)*4;
+      assert(data[i+3]===0||data[i+3]===255,'rotated native opacity');
+      if(!data[i+3])continue;
+      opaque++;
+      const color=[...data.slice(i,i+3)].join(',');
+      assert(palette.has(color),'rotated pixels stay inside the common palette');
+      if([[-1,0],[1,0],[0,-1],[0,1]].some(([dx,dy])=>{
+        const nx=x+dx,ny=y+dy;
+        return nx<0||nx>=w||ny<0||ny>=h||!data[(ny*w+nx)*4+3];
+      })){edges++;assert.equal(color,outline,'every rotated edge has the common outline');}
+    }
+    assert.equal(opaque,count);assert(edges>0);
+  }
+  for(const [assetType,source,count,angles] of [
+    ['banana-peel',peel,98,[-Math.PI/2,Math.PI/2,0,Math.PI]],
+    ['interactive-prop',tinyBottle,81,Array.from({length:64},(_,i)=>i*Math.PI*2/64)]
+  ])for(const rotation of angles){
+    renderer.beginFrame();renderer.submit({assetType,source,x:100,y:100,anchorX:6.5,anchorY:6.5,rotation,flatGround:true});
+    const item=renderer.items[0],pose=item.flatPose,pixels=pixelsOf(pose);
+    verifyPixels(pixels,count);
+    assert.deepEqual(pose.shadowRuns,GameRendering.flatGroundShadowRuns(pixels));
+    const shadow=shadowAt(item);
+    const baseX=Math.round(item.x+item.anchorX)+pose.left,baseY=Math.round(item.y+item.anchorY)+pose.top;
+    assert.deepEqual(shadow,pose.shadowRuns.map(([x,y,w,l])=>[
+      baseX+x+Math.round(2*WORLD_LIGHT.castX),baseY+y+Math.round(2*WORLD_LIGHT.castY),w,
+      l===2?WORLD_LIGHT.contactInner:WORLD_LIGHT.contactOuter
+    ]));
+    if(assetType==='banana-peel'){
+      assert.deepEqual([pixels.width,pixels.height,pose.left,pose.top],[13,13,-7,-7]);
+      const styled=pixelsOf(item.frame);
+      const prop=props.items.find(p=>p.angle===rotation);
+      const actual=new Set();
+      for(const [y,left,right] of prop.bananaGroundRuns)for(let x=left;x<right;x++)actual.add(y*13+x);
+      assert.equal(actual.size,98);
+      for(let i=0;i<13*13;i++)assert.equal(!!pixels.data[i*4+3],actual.has(i),'collision silhouette matches drawn peel');
+      for(let sy=0;sy<13;sy++)for(let sx=0;sx<13;sx++){
+        const [x,y]=rotation===0?[sx,sy]:rotation===Math.PI?[12-sx,12-sy]:rotation>0?[12-sy,sx]:[sy,12-sx];
+        assert.deepEqual([...pixels.data.slice((y*13+x)*4,(y*13+x)*4+4)],
+          [...styled.data.slice((sy*13+sx)*4,(sy*13+sx)*4+4)],'quarter turn maps texels exactly');
+      }
+    }
+  }
+  // An outlined rotating sprite outside the flat-ground path uses the same
+  // native rotation and contour restoration, without changing its shadow role.
+  renderer.beginFrame();renderer.submit({assetType:'interactive-prop',source:tinyBottle,
+    x:100,y:100,anchorX:6.5,anchorY:6.5,rotation:Math.PI/4});
+  renderer.drawIntegerSprite(renderer.items[0]);
+  verifyPixels(pixelsOf({canvas:renderer.rotationCanvas}),81);
+});
+
+test('rotated native sprite keeps the bright and dark bands in world space',()=>{
+  const raw={width:13,height:13,data:new Uint8ClampedArray(13*13*4)};
+  for(let i=0;i<raw.data.length;i+=4)raw.data.set([120,140,100,255],i);
+  const theme=new GameRendering.AssetStyleSystem(input,RuinedTownPaletteSource);
+  const base=theme.gradeColor('interactive-prop',120,140,100),bright=theme.lightColor(base,WORLD_LIGHT.bright),dark=theme.lightColor(base,WORLD_LIGHT.dark);
+  assert.notDeepEqual(bright,dark);
+  const renderer=new ObjectRenderer({canvas,styles:theme,width:640,height:360,scale:3});
+  for(const rotation of [-Math.PI/2,0,Math.PI/2,Math.PI]){
+    renderer.beginFrame();renderer.submit({assetType:'interactive-prop',source:raw,x:100,y:100,anchorX:6.5,anchorY:6.5,flatGround:true,rotation});
+    const p=renderer.items[0].flatPose.canvas.image;
+    const rgb=(x,y)=>[...p.data.slice((y*p.width+x)*4,(y*p.width+x)*4+3)];
+    assert.deepEqual(rgb(2,2),dark,'upper-left remains shaded');
+    assert.deepEqual(rgb(10,10),bright,'lower-right remains lit');
+  }
+});
+
+test('floor-level shadow-casting props are drawn above their own shadows and below actors',()=>{
+  const renderer=new ObjectRenderer({canvas,styles,width:640,height:360,scale:3});
+  const item=(name,renderLayer,castsShadow,groundY=0)=>({name,renderLayer,castsShadow,groundY,sortOrder:0});
+  renderer.items=[
+    item('actor',0,true,120),item('peel B',-.5,true,100),item('blood stain',-1,false),
+    item('glass patch',-2,false),item('peel A',-.5,true,80),item('effect',2,false)
+  ];
+  const order=[];
+  renderer.drawSprite=item=>order.push(item.name);
+  renderer.drawShadows=()=>order.push('shared shadows');
+  renderer.render();
+  assert.deepEqual(order,['glass patch','blood stain','shared shadows','peel A','peel B','actor','effect']);
+});
+
+test('boundary feedback changes only the native prop contour and uses a distinct shared world-palette gold',()=>{
+  const rgba=mock.styleRaster('interactive-prop',input,false,0,0,'boundary').canvas.image.data;
+  const expected=mock.styleRaster('interactive-prop',input,false,0,0,'none').canvas.image.data;
+  assert.deepEqual([...rgba.slice(boundary,boundary+3)],[214,178,60]);
+  assert.deepEqual([...rgba.slice(center,center+3)],[...expected.slice(center,center+3)]);
+  for(let i=3;i<rgba.length;i+=4)assert.equal(rgba[i],expected[i]);
+  const styled=theme.styleRaster('interactive-prop',input,false,0,0,'boundary');
+  const normal=theme.styleRaster('interactive-prop',input,false,0,0,'none');
+  const gold=theme.cssColor('ui',GameRendering.PROP_BOUNDARY_COLOR);
+  assert.equal('#'+styled.contourColor.map(n=>n.toString(16).padStart(2,'0')).join(''),gold);
+  assert.notEqual(gold,theme.cssCombatColor('attack'));assert.notEqual(gold,theme.cssCombatColor('hurt'));
+  assert(theme.referencePalette.some(rgb=>rgb.join(',')===styled.contourColor.join(',')));
+  assert.deepEqual([...styled.canvas.image.data.slice(center,center+3)],[...normal.canvas.image.data.slice(center,center+3)]);
+});
+
+test('boundary guide is a short integer-pixel dash strip at the real curb with no persistent overlay',()=>{
+  const marks=[];
+  const guideCtx={fillRect:(...args)=>marks.push([guideCtx.fillStyle,...args])};
+  const renderer=new ObjectRenderer({canvas:{getContext:()=>guideCtx},styles:theme,width:640,height:360,scale:3,groundHeight:352});
+  renderer.submitBoundaryGuide({x:320.4,y:208,width:24});
+  assert.deepEqual(renderer.boundaryGuides,[{left:308,right:332,y:208}]);
+  renderer.drawBoundaryGuides();
+  const gold=theme.cssColor('ui',GameRendering.PROP_BOUNDARY_COLOR);
+  assert.deepEqual(marks.filter(m=>m[0]===gold),[308,314,320,326].map(x=>[gold,x*3,208*3,12,3]));
+  assert(marks.every(([,x,y,w,h])=>[x,y,w,h].every(v=>v%3===0)));
+  assert(marks.filter(m=>m[0]!==gold).every(m=>m[2]===209*3),'one logical pixel backing');
+  renderer.beginFrame();marks.length=0;renderer.drawBoundaryGuides();
+  assert.equal(marks.length,0);
+});

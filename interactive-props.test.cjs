@@ -1,5 +1,6 @@
 // Run: node interactive-props.test.cjs
 const assert=require('node:assert/strict');
+const {test}=require('node:test');
 global.window=global;
 require('./interactive-prop-assets.js');
 global.PropExplosionAssets=undefined;
@@ -136,7 +137,7 @@ const trapped={x:peel.x-16,y:peel.y-peel.height/2-29,hp:5,escaped:false};
 assert(props.triggerBanana(trapped));assert(trapped.bananaSlip);assert.equal(trapped.hp,5);
 const startX=trapped.x;
 for(let t=0;t<1800;t+=16)props.updateBananaSlip(trapped,t,16);
-assert(!trapped.bananaSlip);assert(Math.abs(Math.abs(trapped.x-startX)-80)<1e-6);assert.equal(trapped.hp,5);
+assert(!trapped.bananaSlip);assert(Math.abs(trapped.x-startX+80)<1e-6);assert.equal(trapped.hp,5);
 props.reset(224,5);assert.equal(props.flies.length,0);
 console.log('Unused game prop source art removed, enhanced water, fly swarm targeting/expiry and banana trap passed.');
 
@@ -367,20 +368,21 @@ for(const [time,row] of [[20000,1],[20060,2],[20130,0]]){
 }
 console.log('Only thin pattern remains; native pixels and squash frame timing preserved.');
 
-// Only the lying glass bottle uses the shared rotated ground-plane silhouette.
+// Both prone traps and the glass bottle use the shared ground-plane silhouette.
 // Its bounce lifts the sprite, not the ground/depth reference.
 props.reset(224,5);zombies=[];vehicles=[];
 const shadowBottle=live();
 shadowBottle.angle=Math.PI/2;shadowBottle.launched=true;
 const propFrames=time=>{const submitted=[];props.submit({submit:o=>submitted.push(o)},time);return submitted;};
 const rolling=propFrames(1000);
-assert.equal(rolling.filter(o=>o.flatGround).length,1);
-const bottleFrame=rolling.find(o=>o.flatGround);
+assert.equal(rolling.filter(o=>o.flatGround).length,2);
+assert(rolling.find(o=>o.assetType==='banana-peel').flatGround);
+const bottleFrame=rolling.find(o=>o.assetType==='interactive-prop'&&o.flatGround);
 assert.equal(bottleFrame.sortGroundY,shadowBottle.y);
 assert.equal(bottleFrame.rotation,Math.PI/2);
 assert.equal(bottleFrame.offsetY,0);
 shadowBottle.breaking={start:1000,angle:shadowBottle.angle};
-const bouncing=propFrames(1160).find(o=>o.flatGround);
+const bouncing=propFrames(1160).find(o=>o.assetType==='interactive-prop'&&o.flatGround);
 assert(bouncing.offsetY<0);
 assert.equal(bouncing.sortGroundY,shadowBottle.y);
 assert.equal(bouncing.x,bottleFrame.x);assert.equal(bouncing.y,bottleFrame.y);
@@ -513,3 +515,217 @@ scene.reset(224,5,{stageTwo:true});assert.equal(scene.items.length,10);assert.eq
 scene.reset(224,5);assert.equal(scene.items.length,11);assert.equal(scene.glassPatches.length,0);
 console.log('Shared original-mode selection, carried solid/car contact, ball-to-bottle impacts, shard render/damage and stage switching passed.');
 }
+
+
+// Independent physical pair scenarios: all movement uses the real common
+// soccer update, not a mock rebound or injected position after the hit.
+function soccerPairScene(positions,enemies=[]){
+  const contacts=[],kicks=[],hits=[];
+  const scene=new InteractiveProps({width:640,height:352,assets:InteractivePropAssets,
+    explosions:{},getZombies:()=>enemies,onZombieImpact(){},onExplosion(){},
+    onContact(x,y,time,kind){contacts.push({x,y,time,kind});},
+    onSoccerKick(p){kicks.push(p);},
+    onSoccerHit(z,p,damage){z.hp-=damage;hits.push({z,p,damage});}});
+  const h=InteractivePropAssets.soccerBall.h;
+  scene.reset(224,5,{placements:positions.map(([x,y])=>['soccerBall',x,y+h/2])});
+  const balls=scene.soccerBalls();
+  const separate=(a,b)=>assert(Math.hypot(a.x-b.x,a.y-b.y)>=scene.soccerRadius(a)+scene.soccerRadius(b)-.02,'overlapping soccer balls');
+  return {scene,balls,contacts,kicks,hits,separate};
+}
+test('kicked soccer ball transfers momentum to a resting ball with one contact',()=>{
+  const {scene,balls:[a,b],contacts,kicks,separate}=soccerPairScene([[100,160],[132,160]]);
+  assert(scene.kickSoccer(a,1,0,1000));scene.updateSoccer(1080,.08);
+  assert(a.vx>=0&&a.vx<80&&b.vx>300);
+  assert.equal(contacts.length,1);assert.equal(contacts[0].kind,'soccer');
+  assert.equal(kicks.length,1);separate(a,b);
+  scene.updateSoccer(1096,.016);assert.equal(contacts.length,1);separate(a,b);
+});
+test('head-on soccer balls reverse without crossing regardless of update order',()=>{
+  const run=reverse=>{
+    const {scene,balls:[a,b],contacts,separate}=soccerPairScene([[200,160],[242,160]]);
+    scene.kickSoccer(a,1,0,1000);scene.kickSoccer(b,-1,0,1000);
+    if(reverse)scene.items.reverse();
+    scene.updateSoccer(1080,.08);
+    assert(a.x<b.x&&a.vx< -250&&b.vx>250);separate(a,b);
+    assert.equal(contacts.length,1);return [a.x,a.vx,b.x,b.vx];
+  };
+  const a=run(false),b=run(true);for(let i=0;i<a.length;i++)assert(Math.abs(a[i]-b[i])<1e-6);
+});
+test('oblique soccer impact deflects both balls along the contact normal',()=>{
+  const {scene,balls:[a,b],contacts,separate}=soccerPairScene([[100,160],[135,168]]);
+  scene.kickSoccer(a,1,0,1000);scene.updateSoccer(1100,.1);
+  assert(a.vy< -50&&b.vx>100&&b.vy>50);
+  assert.equal(contacts.length,1);separate(a,b);
+});
+test('resting overlaps and a slow carried ball separate without attacks or contact FX',()=>{
+  const {scene,balls:[a,b],contacts,kicks,separate}=soccerPairScene([[320,160],[320,160]]);
+  const player={x:304,y:131,facing:'up'};
+  assert(scene.captureSoccer(a,player,1000));
+  scene.updateSoccer(1016,.016,player,{except:a});
+  assert.equal(a.carrier,player);assert.equal(b.carrier,undefined);
+  assert.equal(b.vx,0);assert.equal(b.vy,0);separate(a,b);
+  assert.equal(contacts.length,0);assert.equal(kicks.length,0);
+  scene.releaseCarriedSoccer(a,1100);
+  b.x=a.x;b.y=a.y;
+  scene.updateSoccer(1116,.016);separate(a,b);
+  assert.equal(contacts.length,0);
+});
+test('a fast soccer impact knocks a carried ball free with momentum and no extra kick',()=>{
+  const {scene,balls:[a,b],contacts,kicks,separate}=soccerPairScene([[320,160],[355,160]]);
+  const player={x:304,y:131,facing:'up'};
+  assert(scene.captureSoccer(a,player,1000));assert(scene.kickSoccer(b,-1,0,1000));
+  scene.updateSoccer(1080,.08,player,{except:a});
+  assert(!a.carrier);assert(a.vx< -300);assert.equal(a.pickupAfter,1380);
+  assert.equal(contacts.length,1);assert.equal(kicks.length,1);separate(a,b);
+});
+test('a ball accelerated by another ball can damage a zombie through the normal hit path',()=>{
+  const z={x:175,y:131,hp:4};
+  const {scene,balls:[a,b],kicks,hits}=soccerPairScene([[100,160],[135,160]],[z]);
+  scene.kickSoccer(a,1,0,1000);
+  for(let t=1016;t<=1320;t+=16)scene.updateSoccer(t,.016);
+  assert.equal(z.hp,2);assert.equal(hits.length,1);assert.equal(hits[0].p,b);
+  assert.equal(kicks.length,1);
+});
+test('ball pair separation stays inside travel bounds near a wall',()=>{
+  const {scene,balls:[a,b],contacts,separate}=soccerPairScene([[31,160],[35,160]]);
+  scene.updateSoccer(1016,.016);separate(a,b);
+  for(const p of [a,b])assert(scene.positionAllowed(p,p.x,p.y,{moving:true}));
+  assert.equal(contacts.length,0);
+});
+
+test('every sidewalk-limited movable prop shows gold and a short curb guide only on rejected downward pushes',()=>{
+  const kinds=['drum','barricadeH','barricadeV','messyDrumFire','trashBagWhite','waterBottleBig','medkit'];
+  for(const [roadTop,roadRows] of [[192,7],[224,5]]){
+    for(const kind of kinds){
+      let contacts=0;
+      const local=new InteractiveProps({width:640,height:352,assets:InteractivePropAssets,
+        getZombies:()=>[],onZombieImpact:()=>contacts++,onContact:()=>contacts++});
+      local.reset(roadTop,roadRows,{placements:[[kind,320,roadTop-17]]});
+      const p=local.items[0],edge=local.propBoundary;
+      function rendered(time){
+        const items=[],guides=[];
+        local.submit({submit:o=>items.push(o),submitBoundaryGuide:g=>guides.push(g)},time);
+        return {items,guides};
+      }
+      assert.equal(p.y,edge-1);
+      assert.equal(rendered(999).items[0].feedback,'none');
+      assert.equal(rendered(999).guides.length,0);
+      // Exercise the actual player collision path rather than manually flagging.
+      const actor={x:p.x-16,y:p.y-p.spec.depth-33};
+      const pos=[p.x,p.y];
+      local.moveBody(actor,0,2,{...local.playerLimits(),push:true,time:1000,dt:.016});
+      assert.deepEqual([p.x,p.y],pos,kind+' stays on the sidewalk');
+      let out=rendered(1000);
+      assert.equal(out.items[0].feedback,'boundary',kind);
+      assert.deepEqual(out.guides,[{x:p.x,y:edge,width:Math.max(p.width,p.spec.halfWidth*2)+8}]);
+      assert.equal(rendered(1179).items[0].feedback,'boundary');
+      assert.equal(rendered(1180).items[0].feedback,'none');
+      assert.equal(rendered(1180).guides.length,0);
+      local.moveBody(actor,0,2,{...local.playerLimits(),push:true,time:1200,dt:.016});
+      assert.equal(rendered(1200).items[0].feedback,'boundary','holding down refreshes it');
+      assert(local.moveProp(p,0,-1,1216),'moving away remains possible');
+      assert.equal(rendered(1216).items[0].feedback,'none');
+      assert.equal(rendered(1216).guides.length,0);
+      p.x=local.travelBounds(p).minX;
+      assert(!local.moveProp(p,-2,0,1300),'world wall still blocks');
+      assert.equal(rendered(1300).items[0].feedback,'none','other walls do not claim a curb limit');
+      assert.equal(contacts,0,'the cue is not a damage or physical impact event');
+      local.reset(roadTop,roadRows,{placements:[[kind,320,roadTop-17]]});
+      assert.equal(rendered(1310).guides.length,0,'no stale feedback on restart');
+    }
+    // The road-crossing exceptions must not receive a false warning.
+    for(const kind of ['glassBottle','bananaPeel','soccerBall','manhole']){
+      const local=new InteractiveProps({width:640,height:352,assets:InteractivePropAssets,getZombies:()=>[]});
+      local.reset(roadTop,roadRows,{placements:[[kind,320,roadTop-17]]});
+      const p=local.items[0];
+      if(p.spec.bottle||p.spec.slip)assert(local.moveProp(p,0,20,1000));
+      const guides=[];local.submit({submit(){},submitBoundaryGuide:g=>guides.push(g)},1000);
+      assert.equal(guides.length,0,kind);
+    }
+  }
+});
+
+test('a fast kicked glass bottle bursts a bag once and keeps the normal two-impact bottle durability',()=>{
+  for(const used of [0,1]){
+    const contacts=[],bursts=[];
+    const local=new InteractiveProps({width:640,height:352,assets:InteractivePropAssets,ambient:PropAmbientAssets,
+      getZombies:()=>[],onContact:(x,y,t,kind)=>contacts.push(kind),onSwarm:p=>bursts.push(p)});
+    local.reset(224,5,{placements:[['glassBottle',200,160],['trashBagWhite',253,157]]});
+    const [bottle,bag]=local.items;bottle.impacts=used;
+    // A walking push cannot trigger the bag, even when the two props meet.
+    assert(!local.moveProp(bottle,50,0,900));
+    assert(!bag.destroyed&&local.flies.length===0);
+    assert(local.kickBottle(bottle,1,0,1000));
+    for(let t=1016;t<=1400;t+=16)local.updateBottles(t,.016);
+    assert(bag.destroyed);assert.deepEqual(bursts,[bag]);assert.equal(local.flies.length,36);
+    assert.equal(bottle.impacts,used+1);assert(!bottle.launched);
+    assert.deepEqual(contacts,['prop'],'single physical contact plus the dedicated bag burst');
+    if(used===0){assert(!bottle.breaking&&!bottle.destroyed);}
+    else{
+      assert(bottle.breaking);local.updateBreaking(2000);
+      assert(bottle.destroyed);assert.equal(local.glassPatches.length,1);
+    }
+    assert(!local.hit(bag,2100));assert.equal(bursts.length,1);
+  }
+  const local=new InteractiveProps({width:640,height:352,assets:InteractivePropAssets,getZombies:()=>[]});
+  local.reset(224,5,{placements:[['glassBottle',200,160],['trashBagWhite',212,157]]});
+  const [bottle,bag]=local.items;
+  Object.assign(bottle,{launched:true,vx:20,vy:0});
+  local.updateBottles(1000,.1);
+  assert(!bag.destroyed&&local.flies.length===0,'a low-speed contact does not trigger a swarm');
+});
+
+test('2x2 garbage-bag cluster is locked by touching ground footprints, not necessarily touching artwork',()=>{
+  for(const [roadTop,rows] of [[192,7],[224,5]]){
+    const local=new InteractiveProps({width:640,height:352,assets:InteractivePropAssets,ambient:PropAmbientAssets,
+      getZombies:()=>[]});
+    const kind='trashBagWhite',x=320,y=120;
+    const setup=(dx,dy)=>local.reset(roadTop,rows,{placements:[[kind,x,y],[kind,x+dx,y],[kind,x,y+dy],[kind,x+dx,y+dy]]});
+    const positions=()=>local.items.map(p=>[p.x,p.y]);
+    const push=(actor,dx,dy)=>local.moveBody(actor,dx,dy,{...local.playerLimits(),push:true,time:1000,dt:.016});
+    // Footprints are 12px wide, 7px deep. Test player foot approaches
+    // on all sides, including diagonal steps and offsets near corners.
+    setup(12,7);const original=positions();
+    for(let ay=y-46;ay<=y+10;ay++)for(let ax=x-42;ax<=x+38;ax++){
+      if(local.actorBlocked(ax,ay))continue;
+      for(const dx of [-2,0,2])for(const dy of [-2,0,2]){
+        if(!dx&&!dy)continue;
+        push({x:ax,y:ay},dx,dy);
+        assert.deepEqual(positions(),original,'tight cluster does not move from '+[ax,ay,dx,dy]);
+      }
+    }
+    assert(local.items.every(p=>!p.destroyed));
+    // Visually touching sprites have a larger vertical separation than the
+    // footprints, so the avatar can get between rows and push one outward.
+    const asset=InteractivePropAssets[kind];
+    setup(asset.w,asset.h);
+    const top=local.items[0],before=top.y,actor={x:top.x-16,y:top.y+1-25};
+    assert(!local.actorBlocked(actor.x,actor.y),'feet fit between visually touching rows');
+    push(actor,0,-2);
+    assert(top.y<before,'the upper bag can be pushed outward');
+  }
+});
+
+test('zombies walk through intact garbage bags without moving or bursting them; player and prop collisions remain',()=>{
+  const local=new InteractiveProps({width:640,height:352,assets:InteractivePropAssets,ambient:PropAmbientAssets,getZombies:()=>[]});
+  local.reset(224,5,{placements:[['trashBagWhite',320,130]]});
+  const [bag]=local.items,original=[bag.x,bag.y];
+  for(const type of ['일반','강화','점프']){
+    const zombie={x:304,y:60,type:{name:type},hp:4};
+    const moved=local.moveBody(zombie,0,100,{time:1000});
+    assert.equal(moved.dy,100,type);assert.deepEqual([bag.x,bag.y],original);
+    assert(!bag.destroyed&&local.flies.length===0);
+  }
+  const player={x:304,y:60};
+  local.moveBody(player,0,100,{time:1000});
+  assert(player.y+33<=bag.y-bag.spec.depth+.01,'player knockback still collides');
+  const blocker={x:player.x,y:player.y};
+  local.moveBody(blocker,0,5,{push:true,time:1100,dt:.1});
+  assert(bag.y>original[1],'player walking still pushes the bag');
+  assert(!bag.destroyed&&local.flies.length===0);
+  local.reset(224,5,{placements:[['trashBagWhite',320,130],['barricadeH',320,170]]});
+  const zombie={x:304,y:60,type:{name:'일반'},hp:4};
+  local.moveBody(zombie,0,130,{time:1200});
+  assert(zombie.y+29>130,'passed bag');
+  assert(zombie.y+33<=local.items[1].y-local.items[1].spec.depth+.01,'other solid props still block zombies');
+});

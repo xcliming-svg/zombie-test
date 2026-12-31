@@ -49,8 +49,8 @@ for(const rows of [5,7])test('stage 3 placement and walking: road '+rows,()=>{
  assert.equal(game.zombies.length,6);
  assert.equal(new Set(game.zombies.map(z=>z.index)).size,6);
  assert(game.zombies.every(z=>z.hp===4&&z.maxHp===4&&z.active&&!z.blueFire));
- assert.equal(game.zombies.filter(z=>z.speed===5).length,4);
- assert.equal(game.zombies.filter(z=>z.speed===7.5).length,2);
+ assert(game.zombies.every(z=>z.speed===z.type.speed));
+ assert(new Set(game.zombies.map(z=>z.speed)).size>1);
  assert.deepEqual(Array.from(game.zombies.map(z=>z.x+16)),[144,144,320,320,496,496]);
  assert.equal(game.cars.length,0);
  assert.deepEqual(Array.from(props.items.map(p=>p.kind)),['soccerBall','glassBottle','glassBottle','glassBottle']);
@@ -158,7 +158,7 @@ test('budget and failure state reset, other modes remain unrestricted',()=>{
  assert.equal(element('#game-hud').dataset.missionFailed,'false');
  const resetBall=props.soccerBall();near(resetBall);
  props.updateSoccer(t,.016,game.player);assert.equal(resetBall.carrier,game.player);
- for(const [mode,n,objects] of [['1',8,1],['2',10,10],['original',64,11]]){
+ for(const [mode,n,objects] of [['1',8,1],['2',10,10],['original',70,11]]){
    reset(mode);assert.equal(game.zombies.length,n);assert.equal(props.items.length,objects);
    assert.equal(element('#mission-kick-limit').hidden,true);assert.equal(element('#mission-fly').hidden,false);
    assert.equal(game.kicks,0);
@@ -269,7 +269,7 @@ for(const rows of [5,7])test('real input-only clear: road '+rows,()=>{
  prepareShard(glass[0],144);
  prepareShard(glass[1],320);
  // All six walk through the aligned persistent shards. Advance real game frames.
- waitUntil(()=>game.gameOver,6000);
+ waitUntil(()=>game.gameOver,12000);
  assert.equal(game.kills,6);assert.equal(element('#game-over-title').textContent,'STAGE CLEAR');
  assert(game.kicks>=1&&game.kicks<=4);assert(game.health>0);
  assert.equal(game.missionState().bonus,true);
@@ -281,7 +281,7 @@ test('mission captions consistently describe the objective in every mode',()=>{
  const cases=[
    ['original','', '모든 좀비 처치','파리떼로 좀비 처치'],
    ['1','축구공 드리블','축구공으로 좀비 처치','축구공 반사로 다른 좀비 공격'],
-   ['2','유리병 파괴','유리병으로 좀비 처치','유리 조각 장판으로만 좀비 10마리 처치'],
+   ['2','유리병 파괴','유리병으로 좀비 처치','좀비에게 유리병 직접 맞히지 않기'],
    ['3','','모든 좀비 처치','축구공 차기 4회 이하로 모든 좀비 처치'],
    ['4','','바나나로 경로를 바꿔 좀비 처치','피해 없이 모든 좀비 처치']
  ];
